@@ -39,6 +39,7 @@ class ModuleConfig
     public const KEY_NOTIFY_CUSTOMER_MESSAGE = 'WEBHOOKPRESTASHOP_NOTIFY_CUSTOMER_MESSAGE';
     public const KEY_NOTIFY_CANCELLATIONS = 'WEBHOOKPRESTASHOP_NOTIFY_CANCELLATIONS';
     public const KEY_NOTIFY_RETURNS = 'WEBHOOKPRESTASHOP_NOTIFY_RETURNS';
+    public const KEY_CRON_TOKEN = 'WEBHOOKPRESTASHOP_CRON_TOKEN';
 
     public const DEFAULT_TIMEOUT = 5;
     public const DEFAULT_VERIFY_SSL = true;
@@ -50,6 +51,8 @@ class ModuleConfig
     public const DEFAULT_NOTIFY_CUSTOMER_MESSAGE = true;
     public const DEFAULT_NOTIFY_CANCELLATIONS = true;
     public const DEFAULT_NOTIFY_RETURNS = true;
+    public const DEFAULT_MAX_ATTEMPTS = 5;
+    public const DEFAULT_RETENTION_DAYS = 7;
 
     /**
      * Instala los valores por defecto en la configuración de PrestaShop.
@@ -67,7 +70,8 @@ class ModuleConfig
             && Configuration::updateValue(self::KEY_LOG_REQUESTS, '1')
             && Configuration::updateValue(self::KEY_NOTIFY_CUSTOMER_MESSAGE, '1')
             && Configuration::updateValue(self::KEY_NOTIFY_CANCELLATIONS, '1')
-            && Configuration::updateValue(self::KEY_NOTIFY_RETURNS, '1');
+            && Configuration::updateValue(self::KEY_NOTIFY_RETURNS, '1')
+            && Configuration::updateValue(self::KEY_CRON_TOKEN, self::generateRandomToken(24));
     }
 
     /**
@@ -88,6 +92,7 @@ class ModuleConfig
             self::KEY_NOTIFY_CUSTOMER_MESSAGE,
             self::KEY_NOTIFY_CANCELLATIONS,
             self::KEY_NOTIFY_RETURNS,
+            self::KEY_CRON_TOKEN,
         ];
 
         $res = true;
@@ -173,6 +178,25 @@ class ModuleConfig
         $val = Configuration::get(self::KEY_NOTIFY_RETURNS);
 
         return $val === false ? self::DEFAULT_NOTIFY_RETURNS : (bool) $val;
+    }
+
+    public static function getCronToken(): string
+    {
+        $token = trim((string) Configuration::get(self::KEY_CRON_TOKEN));
+        if ($token === '') {
+            $token = self::generateRandomToken(24);
+            Configuration::updateValue(self::KEY_CRON_TOKEN, $token);
+        }
+
+        return $token;
+    }
+
+    public static function regenerateCronToken(): string
+    {
+        $token = self::generateRandomToken(24);
+        Configuration::updateValue(self::KEY_CRON_TOKEN, $token);
+
+        return $token;
     }
 
     /**

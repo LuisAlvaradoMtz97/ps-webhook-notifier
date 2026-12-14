@@ -30,6 +30,8 @@ use WebhookPrestashop\DTO\OrderReturnPayload;
 use WebhookPrestashop\DTO\PayloadInterface;
 use WebhookPrestashop\Enum\TipoPruebas;
 use WebhookPrestashop\Logger\WebhookLogger;
+use WebhookPrestashop\Repository\WebhookEventRepository;
+use WebhookPrestashop\Service\WebhookQueueProcessor;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\RequestOptions;
 use Throwable;
@@ -37,12 +39,11 @@ use Throwable;
 class WebhookSender
 {
     /**
-     * Encola el envío del webhook para ejecutarse DESPUÉS de que PrestaShop
-     * haya enviado la respuesta HTTP al cliente (via register_shutdown_function).
-     *
-     * De esta forma el checkout, cambio de estado y registro de cliente
-     * NO se bloquean esperando la respuesta del servidor externo.
-     * Los logs con el código HTTP real se registran igualmente en el shutdown.
+     * Modo híbrido (Outbox):
+     * 1. Persiste el evento en MySQL en estado "pending" para no perderlo ante caídas de memoria o red.
+     * 2. Programa el envío inmediato al finalizar la respuesta HTTP (register_shutdown_function),
+     *    capturando únicamente el ID numérico en memoria.
+     * 3. Si el proceso PHP muere antes o el receptor falla, el Cron rescata y reintenta el evento.
      *
      * @return array{success: bool, http_code: int, response: string, error: ?string, duration_ms: float}
      */
@@ -67,42 +68,41 @@ class WebhookSender
         $eventName  = $payload->getEventName();
         $eventId    = $payload->getEventId();
         $timestamp  = (string) ($payloadArr['timestamp'] ?? date('c'));
-        $secret     = ModuleConfig::getSecretToken();
-        $timeout    = ModuleConfig::getTimeout();
-        $verifySsl  = ModuleConfig::isVerifySsl();
 
-        $headers = [
-            'Content-Type'       => 'application/json',
-            'Accept'             => 'application/json',
-            'User-Agent'         => 'WebhookPrestashop/1.0',
-            'X-Webhook-Event'     => $eventName,
-            'X-Webhook-Delivery'  => $eventId,
-            'X-Webhook-Timestamp' => $timestamp,
-        ];
+        $repository     = new WebhookEventRepository();
+        $idWebhookEvent = $repository->enqueue(
+            $eventId,
+            $eventName,
+            $jsonBody,
+            $timestamp,
+            $entityId,
+            ModuleConfig::DEFAULT_MAX_ATTEMPTS
+        );
 
-        if (!empty($secret)) {
-            $headers['Authorization']       = 'Bearer ' . $secret;
-            $headers['X-Webhook-Signature'] = 'sha256=' . hash_hmac('sha256', $jsonBody, $secret);
+        if ($idWebhookEvent === null) {
+            return [
+                'success'     => false,
+                'http_code'   => 0,
+                'response'    => '',
+                'error'       => 'El evento ya fue encolado previamente o no se pudo persistir en base de datos.',
+                'duration_ms' => 0.0,
+            ];
         }
 
-        // Capturamos $this en una variable para que el closure pueda usarlo.
-        $sender = $this;
-
         register_shutdown_function(
-            static function () use ($sender, $url, $jsonBody, $headers, $timeout, $verifySsl, $eventName, $entityId): void {
+            static function () use ($idWebhookEvent): void {
                 // En PHP-FPM: libera al cliente ANTES de ejecutar el HTTP request.
-                // El usuario ya ve su confirmación de pedido mientras nosotros enviamos el webhook.
                 if (function_exists('fastcgi_finish_request')) {
                     fastcgi_finish_request();
                 }
 
-                $sender->executeRequest($url, $jsonBody, $headers, $timeout, $verifySsl, $eventName, $entityId);
+                (new WebhookQueueProcessor())->processSingleEvent($idWebhookEvent);
             }
         );
 
-        // Retornamos de forma inmediata — el envío real ocurrirá en el shutdown del proceso.
+        // Retornamos de forma inmediata — el envío real ocurrirá en el shutdown del proceso (o por Cron si cae PHP).
         WebhookLogger::info(
-            sprintf('Webhook [%s] encolado para envío post-respuesta a %s', $eventName, $url),
+            sprintf('Webhook [%s] guardado en cola (#%d) para envío post-respuesta a %s', $eventName, $idWebhookEvent, $url),
             $entityId
         );
 
@@ -148,6 +148,27 @@ class WebhookSender
      */
     public function sendSync(PayloadInterface $payload, ?int $entityId): array
     {
+        $jsonBody   = $payload->toJson();
+        $payloadArr = $payload->toArray();
+        $eventName  = $payload->getEventName();
+        $eventId    = $payload->getEventId();
+        $timestamp  = (string) ($payloadArr['timestamp'] ?? date('c'));
+
+        return $this->sendStoredPayload($eventName, $eventId, $timestamp, $jsonBody, $entityId);
+    }
+
+    /**
+     * Envía un payload ya serializado (usado por sendSync y por la cola persistente).
+     *
+     * @return array{success: bool, http_code: int, response: string, error: ?string, duration_ms: float}
+     */
+    public function sendStoredPayload(
+        string $eventName,
+        string $eventId,
+        string $timestamp,
+        string $jsonBody,
+        ?int $entityId = null
+    ): array {
         $url = trim(ModuleConfig::getWebhookUrl());
         if (empty($url) || !filter_var($url, FILTER_VALIDATE_URL)) {
             $err = 'URL de Webhook inválida o no configurada.';
@@ -162,19 +183,29 @@ class WebhookSender
             ];
         }
 
-        $jsonBody   = $payload->toJson();
-        $payloadArr = $payload->toArray();
-        $eventName  = $payload->getEventName();
-        $eventId    = $payload->getEventId();
-        $timestamp  = (string) ($payloadArr['timestamp'] ?? date('c'));
-        $secret     = ModuleConfig::getSecretToken();
-        $timeout    = ModuleConfig::getTimeout();
-        $verifySsl  = ModuleConfig::isVerifySsl();
+        $timeout   = ModuleConfig::getTimeout();
+        $verifySsl = ModuleConfig::isVerifySsl();
+        $headers   = $this->buildHeaders($eventName, $eventId, $timestamp, $jsonBody);
 
+        $startTime             = microtime(true);
+        $result                = $this->executeRequest($url, $jsonBody, $headers, $timeout, $verifySsl, $eventName, $entityId);
+        $result['duration_ms'] = round((microtime(true) - $startTime) * 1000, 2);
+
+        return $result;
+    }
+
+    /**
+     * Construye las cabeceras HTTP estándar y firma HMAC-SHA256.
+     *
+     * @return array<string, string>
+     */
+    private function buildHeaders(string $eventName, string $eventId, string $timestamp, string $jsonBody): array
+    {
+        $secret  = ModuleConfig::getSecretToken();
         $headers = [
-            'Content-Type'       => 'application/json',
-            'Accept'             => 'application/json',
-            'User-Agent'         => 'WebhookPrestashop/1.0',
+            'Content-Type'        => 'application/json',
+            'Accept'              => 'application/json',
+            'User-Agent'          => 'WebhookPrestashop/1.0',
             'X-Webhook-Event'     => $eventName,
             'X-Webhook-Delivery'  => $eventId,
             'X-Webhook-Timestamp' => $timestamp,
@@ -185,11 +216,7 @@ class WebhookSender
             $headers['X-Webhook-Signature'] = 'sha256=' . hash_hmac('sha256', $jsonBody, $secret);
         }
 
-        $startTime = microtime(true);
-        $result    = $this->executeRequest($url, $jsonBody, $headers, $timeout, $verifySsl, $eventName, $entityId);
-        $result['duration_ms'] = round((microtime(true) - $startTime) * 1000, 2);
-
-        return $result;
+        return $headers;
     }
 
     /**
