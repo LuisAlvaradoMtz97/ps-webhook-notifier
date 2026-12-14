@@ -5,7 +5,7 @@ composer.lock
 *.log
 *.zip
 .DS_Store
-/bridgeprestashop/
+/webhookprestashop/
 REGLAS_VALIDADOR_PRESTASHOP.md
 EXPLICACION_ERRORES_VALIDADOR.md
-
+/webhookprestashop/

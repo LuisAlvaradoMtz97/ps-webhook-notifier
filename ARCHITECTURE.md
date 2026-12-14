@@ -1,6 +1,6 @@
-# Arquitectura y Documentación Técnica de Bridge PrestaShop
+# Arquitectura y Documentación Técnica de Webhook PrestaShop
 
-Documento de referencia para desarrolladores con la descripción de la arquitectura, flujo de ejecución y el catálogo completo de funciones implementadas en el módulo `bridgeprestashop`.
+Documento de referencia para desarrolladores con la descripción de la arquitectura, flujo de ejecución y el catálogo completo de funciones implementadas en el módulo `webhookprestashop`.
 
 ---
 
@@ -16,7 +16,7 @@ El módulo sigue una arquitectura por capas desacoplada que garantiza que el pro
                │
                ▼
 ┌────────────────────────────────────────────────────────┐
-│ BridgePrestashop::hookActionValidateOrder()            │
+│ WebhookPrestashop::hookActionValidateOrder()            │
 └──────────────────────┬─────────────────────────────────┘
                        │
                        ▼
@@ -36,15 +36,21 @@ El módulo sigue una arquitectura por capas desacoplada que garantiza que el pro
                        ▼
 ┌────────────────────────────────────────────────────────┐
 │ WebhookSender::send()                                  │
-│  - Genera cabeceras (X-Bridge-Delivery, Timestamp)     │
-│  - Calcula firma digital HMAC-SHA256                   │
-│  - Envía POST vía GuzzleHttp (o fallback a cURL)       │
-│  - Controla Timeout (por defecto 5s)                   │
+│  - Persiste evento en ps_webhookprestashop_events       │
+│  - Encola envío post-respuesta solo con ID numérico    │
 └──────────────────────┬─────────────────────────────────┘
                        │
                        ▼
 ┌────────────────────────────────────────────────────────┐
-│ BridgeLogger::log()                                    │
+│ WebhookQueueProcessor (Shutdown o Cron de respaldo)    │
+│  - Reclama evento atómicamente (status = processing)   │
+│  - Envía POST vía GuzzleHttp/cURL con firma HMAC       │
+│  - Marca sent / reprograma backoff / purga > 7 días    │
+└──────────────────────┬─────────────────────────────────┘
+                       │
+                       ▼
+┌────────────────────────────────────────────────────────┐
+│ WebhookLogger::log()                                    │
 │  - Registra código HTTP y tiempo de respuesta en       │
 │    PrestaShopLogger (Parámetros Avanzados > Registros) │
 └────────────────────────────────────────────────────────┘
@@ -55,15 +61,20 @@ El módulo sigue una arquitectura por capas desacoplada que garantiza que el pro
 ## 📁 2. Estructura de Archivos
 
 ```text
-bridgeprestashop/
-├── bridgeprestashop.php          # Clase principal del módulo y registro de hooks
+webhookprestashop/
+├── webhookprestashop.php          # Clase principal del módulo, hooks y tabla visual de eventos
 ├── composer.json                 # Definición de dependencias y autoloading PSR-4
 ├── index.php                     # Archivo de protección de navegación directa
 ├── README.md                     # Guía de instalación, payloads y ejemplos receptores
 ├── ARCHITECTURE.md               # Esta documentación técnica
+├── controllers/
+│   └── front/
+│       └── cron.php              # Endpoint protegido por token para rescate y reintentos vía Cron
 └── src/
     ├── Config/
     │   └── ModuleConfig.php      # Constantes y gestión de configuración persistente
+    ├── Database/
+    │   └── SchemaInstaller.php   # Instalación/eliminación de tabla ps_webhookprestashop_events
     ├── DTO/
     │   ├── PayloadInterface.php        # Contrato base para payloads de webhook
     │   ├── OrderPayload.php            # DTO de pedidos (order.created, order.status_updated, order.cancelled)
@@ -79,21 +90,25 @@ bridgeprestashop/
     │   └── CustomerMessageEventHandler.php     # Procesador de mensajes de contacto de pedidos
     ├── HttpClient/
     │   └── WebhookSender.php     # Cliente de transporte HTTP (Guzzle/cURL) y firmas HMAC
-    └── Logger/
-        └── BridgeLogger.php      # Canal de logging integrado en PrestaShop
+    ├── Logger/
+    │   └── WebhookLogger.php      # Canal de logging integrado en PrestaShop
+    ├── Repository/
+    │   └── WebhookEventRepository.php # Acceso SQL a la cola persistente y purga de 7 días
+    └── Service/
+        └── WebhookQueueProcessor.php  # Procesador de cola, backoff exponencial y guarda de memoria
 ```
 
 ---
 
 ## 🛠️ 3. Catálogo Detallado de Clases y Métodos
 
-### 3.1. `BridgePrestashop` (`bridgeprestashop.php`)
+### 3.1. `WebhookPrestashop` (`webhookprestashop.php`)
 
 Clase central que hereda de `Module` e interactúa con el ecosistema de PrestaShop.
 
 | Método | Tipo | Descripción |
 | :--- | :--- | :--- |
-| `__construct()` | Público | Define el identificador técnico (`bridgeprestashop`), versión (`1.0.0`), pestaña de administración y compatibilidad mínima con PrestaShop 9.0.0+. |
+| `__construct()` | Público | Define el identificador técnico (`webhookprestashop`), versión (`1.0.0`), pestaña de administración y compatibilidad mínima con PrestaShop 9.0.0+. |
 | `install()` | Público | Registra los hooks requeridos (`actionValidateOrder`, `actionOrderStatusPostUpdate`, `actionCartSave`, `actionCustomerAccountAdd`, `actionObjectCustomerMessageAddAfter`, `actionOrderReturn`, `actionObjectOrderReturnAddAfter`) e inicializa las opciones por defecto en la base de datos. |
 | `uninstall()` | Público | Limpia las opciones del módulo en la tabla `ps_configuration` y completa la desinstalación. |
 | `getContent()` | Público | Orquesta la pantalla del Backoffice: captura envíos de formulario, ejecuta pruebas manuales según el evento elegido y renderiza la vista. |
@@ -110,7 +125,7 @@ Clase central que hereda de `Module` e interactúa con el ecosistema de PrestaSh
 
 ---
 
-### 3.2. `BridgePrestashop\Config\ModuleConfig` (`src/Config/ModuleConfig.php`)
+### 3.2. `WebhookPrestashop\Config\ModuleConfig` (`src/Config/ModuleConfig.php`)
 
 Maneja de forma tipada y centralizada las claves en la tabla `ps_configuration`.
 
@@ -134,7 +149,7 @@ Maneja de forma tipada y centralizada las claves en la tabla `ps_configuration`.
 
 ---
 
-### 3.3. `BridgePrestashop\DTO\PayloadInterface` (`src/DTO/PayloadInterface.php`)
+### 3.3. `WebhookPrestashop\DTO\PayloadInterface` (`src/DTO/PayloadInterface.php`)
 
 Contrato común para cualquier payload transmisible vía Webhook.
 
@@ -147,7 +162,7 @@ Contrato común para cualquier payload transmisible vía Webhook.
 
 ---
 
-### 3.4. `BridgePrestashop\Enum\TipoPruebas` (`src/Enum/TipoPruebas.php`)
+### 3.4. `WebhookPrestashop\Enum\TipoPruebas` (`src/Enum/TipoPruebas.php`)
 
 Enum tipado en PHP 8.1+ que cataloga los tipos de prueba emitibles desde el Backoffice.
 
@@ -163,7 +178,7 @@ Enum tipado en PHP 8.1+ que cataloga los tipos de prueba emitibles desde el Back
 
 ---
 
-### 3.5. `BridgePrestashop\DTO\OrderPayload` (`src/DTO/OrderPayload.php`)
+### 3.5. `WebhookPrestashop\DTO\OrderPayload` (`src/DTO/OrderPayload.php`)
 
 Encapsula y normaliza los datos del pedido en un formato JSON listo para consumo externo. Implementa `PayloadInterface`.
 
@@ -181,7 +196,7 @@ Encapsula y normaliza los datos del pedido en un formato JSON listo para consumo
 
 ---
 
-### 3.6. `BridgePrestashop\DTO\OrderReturnPayload` (`src/DTO/OrderReturnPayload.php`)
+### 3.6. `WebhookPrestashop\DTO\OrderReturnPayload` (`src/DTO/OrderReturnPayload.php`)
 
 Encapsula y normaliza los datos de solicitudes de devolución de mercancía (`OrderReturn`). Implementa `PayloadInterface`.
 
@@ -197,7 +212,7 @@ Encapsula y normaliza los datos de solicitudes de devolución de mercancía (`Or
 
 ---
 
-### 3.7. `BridgePrestashop\DTO\CustomerPayload` (`src/DTO/CustomerPayload.php`)
+### 3.7. `WebhookPrestashop\DTO\CustomerPayload` (`src/DTO/CustomerPayload.php`)
 
 Encapsula y normaliza los datos de un cliente registrado. Implementa `PayloadInterface`.
 
@@ -213,7 +228,7 @@ Encapsula y normaliza los datos de un cliente registrado. Implementa `PayloadInt
 
 ---
 
-### 3.8. `BridgePrestashop\DTO\CustomerMessagePayload` (`src/DTO/CustomerMessagePayload.php`)
+### 3.8. `WebhookPrestashop\DTO\CustomerMessagePayload` (`src/DTO/CustomerMessagePayload.php`)
 
 Encapsula y normaliza los mensajes enviados por clientes respecto a sus pedidos. Implementa `PayloadInterface`.
 
@@ -229,7 +244,7 @@ Encapsula y normaliza los mensajes enviados por clientes respecto a sus pedidos.
 
 ---
 
-### 3.9. `BridgePrestashop\HttpClient\WebhookSender` (`src/HttpClient/WebhookSender.php`)
+### 3.9. `WebhookPrestashop\HttpClient\WebhookSender` (`src/HttpClient/WebhookSender.php`)
 
 Encargado del transporte HTTP, cálculo de seguridad criptográfica y tolerancia a fallos.
 
@@ -244,7 +259,7 @@ Encargado del transporte HTTP, cálculo de seguridad criptográfica y tolerancia
 
 ---
 
-### 3.10. `BridgePrestashop\Handler\OrderEventHandler` (`src/Handler/OrderEventHandler.php`)
+### 3.10. `WebhookPrestashop\Handler\OrderEventHandler` (`src/Handler/OrderEventHandler.php`)
 
 Capa intermedia de control para procesar los eventos de negocio de pedidos y cancelaciones.
 
@@ -256,7 +271,7 @@ Capa intermedia de control para procesar los eventos de negocio de pedidos y can
 
 ---
 
-### 3.11. `BridgePrestashop\Handler\OrderReturnEventHandler` (`src/Handler/OrderReturnEventHandler.php`)
+### 3.11. `WebhookPrestashop\Handler\OrderReturnEventHandler` (`src/Handler/OrderReturnEventHandler.php`)
 
 Capa intermedia de control para procesar solicitudes de devolución de mercancía.
 
@@ -267,7 +282,7 @@ Capa intermedia de control para procesar solicitudes de devolución de mercancí
 
 ---
 
-### 3.12. `BridgePrestashop\Handler\CustomerEventHandler` (`src/Handler/CustomerEventHandler.php`)
+### 3.12. `WebhookPrestashop\Handler\CustomerEventHandler` (`src/Handler/CustomerEventHandler.php`)
 
 Capa intermedia de control para procesar los eventos de registro de usuarios.
 
@@ -278,7 +293,7 @@ Capa intermedia de control para procesar los eventos de registro de usuarios.
 
 ---
 
-### 3.13. `BridgePrestashop\Handler\CustomerMessageEventHandler` (`src/Handler/CustomerMessageEventHandler.php`)
+### 3.13. `WebhookPrestashop\Handler\CustomerMessageEventHandler` (`src/Handler/CustomerMessageEventHandler.php`)
 
 Capa intermedia de control para mensajes de clientes referentes a pedidos.
 
@@ -289,13 +304,13 @@ Capa intermedia de control para mensajes de clientes referentes a pedidos.
 
 ---
 
-### 3.14. `BridgePrestashop\Logger\BridgeLogger` (`src/Logger/BridgeLogger.php`)
+### 3.14. `WebhookPrestashop\Logger\WebhookLogger` (`src/Logger/WebhookLogger.php`)
 
 Auditoría y trazabilidad en el Backoffice.
 
 | Método | Tipo | Descripción |
 | :--- | :--- | :--- |
-| `log(string $message, int $severity, ?int $orderId)` | Estático | Guarda un registro en la tabla `ps_log` con prefijo `[BridgePrestashop]`. |
+| `log(string $message, int $severity, ?int $orderId)` | Estático | Guarda un registro en la tabla `ps_log` con prefijo `[WebhookPrestashop]`. |
 | `info(string $message, ?int $orderId)` | Estático | Registra envíos exitosos con tiempo de respuesta y código HTTP 2xx. |
 | `warning(string $message, ?int $orderId)` | Estático | Registra alertas menores o configuración incompleta. |
 | `error(string $message, ?int $orderId)` | Estático | Registra fallos de conexión, respuestas HTTP 4xx/5xx o timeouts. |
@@ -306,5 +321,5 @@ Auditoría y trazabilidad en el Backoffice.
 
 1. **No-Bloqueo de Checkout:** Ningún fallo externo (sitio caído, error 500, timeout) interrumpe la confirmación de compra del cliente en la tienda gracias a bloques `try/catch` globales y timeouts estrictos.
 2. **Idempotencia:** Cada entrega lleva un `event_id` único en cabecera y en el cuerpo para que el receptor pueda descartar duplicados ante reintentos.
-3. **Autenticación Doble:** Soporte simultáneo para `Authorization: Bearer <token>` y firma de integridad `X-Bridge-Signature: sha256=<hash>`.
+3. **Autenticación Doble:** Soporte simultáneo para `Authorization: Bearer <token>` y firma de integridad `X-Webhook-Signature: sha256=<hash>`.
 4. **Compatibilidad Nativa PS9:** Compatible con PHP 8.1+, PHP 8.2 y PHP 8.3 con tipado estricto (`declare(strict_types=1);`) y namespaces PSR-4.

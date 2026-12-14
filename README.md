@@ -1,6 +1,6 @@
-# Bridge PrestaShop (`bridgeprestashop`)
+# Webhook PrestaShop (`webhookprestashop`)
 
-Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado para funcionar como un **Bridge / Webhook** que notifica a plataformas y sitios web de terceros en tiempo real cada vez que se genera o actualiza un pedido en la tienda.
+Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado para funcionar como un **Webhook** que notifica a plataformas y sitios web de terceros en tiempo real cada vez que se genera o actualiza un pedido en la tienda.
 
 ---
 
@@ -22,17 +22,22 @@ Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado par
   * `customerMessage.created`: Opcional, se ejecuta inmediatamente cuando un cliente envía un mensaje directo referente a un pedido desde su cuenta (`actionObjectCustomerMessageAddAfter`). Omite automáticamente mensajes enviados por empleados desde el Backoffice.
 * **Seguridad de nivel empresarial:**
   * Autenticación mediante `Authorization: Bearer <token>`.
-  * Firma digital criptográfica `X-Bridge-Signature: sha256=<hash_hmac>` para verificar la integridad del payload en el receptor.
-* **Resiliencia y no bloqueo:**
+  * Firma digital criptográfica `X-Webhook-Signature: sha256=<hash_hmac>` para verificar la integridad del payload en el receptor.
+* **Resiliencia, cola persistente (Outbox) y no bloqueo:**
+  * **Modo híbrido con tabla en MySQL (`ps_webhookprestashop_events`):** cada evento se persiste antes de intentar enviarse, evitando pérdidas si PHP-FPM se queda sin memoria o sufre un fallo.
+  * Envío inmediato post-respuesta vía `register_shutdown_function` capturando únicamente el ID del evento.
+  * Rescate automático y reintentos con *backoff* exponencial mediante **Cron** protegido por token (`controllers/front/cron.php`), con guarda de memoria por lote.
+  * Retención automática de **7 días (1 semana)** de historial.
   * Timeout configurable (por defecto 5 segundos) para no degradar la velocidad del checkout ni afectar la experiencia del comprador.
   * Soporta **GuzzleHttp** (nativo de PrestaShop 9) con fallback transparente a **cURL**.
-* **Panel de Configuración:**
-  * Activar / Desactivar el bridge.
+* **Panel de Configuración y Monitor de Eventos:**
+  * Activar / Desactivar el webhook.
   * URL del Webhook.
   * Clave Secreta / Token (con generador criptográfico aleatorio inicial).
   * Tiempo de espera (Timeout).
   * Verificación de certificados SSL.
   * Botón desplegable interactivo **"Probar Webhook"** en el pie del panel para verificar conectividad y esquema de cualquiera de los 6 eventos con datos simulados (mock) sin alterar la base de datos real.
+  * **Tabla visual de eventos en el Backoffice** (últimos 7 días) con filtros por estado (`Pendientes`, `En proceso`, `Enviados`, `Fallidos`), paginación, vista de payload JSON, comando Cron listo para copiar y botones para procesar cola o reintentar eventos.
 * **Logs integrados:**
   * Registro de envíos, códigos de estado HTTP y tiempos de respuesta visible en *Parámetros Avanzados > Registros / Logs*.
 
@@ -49,7 +54,7 @@ Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado par
 ## Instalación
 
 ### Opción 1: Archivo ZIP (Recomendado para Backoffice)
-1. Comprime la carpeta `bridgeprestashop/` en un archivo `bridgeprestashop.zip`.
+1. Comprime la carpeta `webhookprestashop/` en un archivo `webhookprestashop.zip`.
 2. En el Backoffice de PrestaShop, ve a **Módulos > Module Manager**.
 3. Haz clic en **Subir un módulo** y selecciona el archivo `.zip`.
 4. Haz clic en **Configurar**.
@@ -58,9 +63,9 @@ Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado par
 1. Copia o clona esta carpeta dentro del directorio de módulos de PrestaShop:
    ```bash
    cd /ruta/a/prestashop/modules/
-   git clone <repo-url> bridgeprestashop
+   git clone <repo-url> webhookprestashop
    ```
-2. Ve al Backoffice de PrestaShop > **Módulos > Module Manager** y busca **Bridge PrestaShop**.
+2. Ve al Backoffice de PrestaShop > **Módulos > Module Manager** y busca **Webhook PrestaShop**.
 3. Haz clic en **Instalar** y luego en **Configurar**.
 
 ---
@@ -69,7 +74,7 @@ Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado par
 
 Una vez instalado, ingresa a la configuración del módulo:
 
-1. **Habilitar Bridge:** Activa o desactiva de forma global el envío de webhooks.
+1. **Habilitar Webhook:** Activa o desactiva de forma global el envío de webhooks.
 2. **URL del Webhook de destino:** Endpoint donde tu sistema externo escucha las peticiones (ej. `https://api.tu-sitio.com/webhooks/prestashop`).
 3. **Token / Clave Secreta:** Clave compartida para verificar autenticidad (Bearer y firma HMAC-SHA256).
 4. **Tiempo de espera (Timeout):** Tiempo máximo en segundos (recomendado: 3 a 5).
@@ -82,6 +87,7 @@ Una vez instalado, ingresa a la configuración del módulo:
 11. **Notificar mensajes recibidos por clientes:** Si está encendido, se envían notificaciones cuando un cliente envía un mensaje relacionado con su pedido (`customerMessage.created`). Si está apagado, se ignoran por completo.
 12. **Registrar logs en PrestaShop:** Auditoría de respuestas y errores en *Parámetros Avanzados > Registros*.
 13. Utiliza el botón desplegable **"Probar Webhook"** en el pie de página para simular cualquiera de los eventos en tiempo real.
+14. **Cron de respaldo:** Copia el comando `crontab` mostrado en el panel **Cola e Historial de Eventos Webhook** (se recomienda cada minuto: `* * * * *`) para garantizar el rescate de eventos pendientes y la purga automática de historial mayor a 7 días.
 
 ---
 
@@ -92,12 +98,12 @@ Una vez instalado, ingresa a la configuración del módulo:
 | Cabecera | Descripción | Ejemplo |
 | :--- | :--- | :--- |
 | `Content-Type` | Formato de la petición | `application/json` |
-| `User-Agent` | Identificador del cliente | `BridgePrestashop-Webhook/1.0` |
-| `X-Bridge-Event` | Tipo de evento | `order.created`, `order.status_updated`, `order.cancelled`, `order_return.created`, `customer.created` o `customerMessage.created` |
-| `X-Bridge-Delivery` | UUID único de entrega (idempotencia) | `c56a4180-65aa-42ec-a945-5fd21dec0538` |
-| `X-Bridge-Timestamp` | Fecha y hora en ISO 8601 | `2026-10-18T23:30:00-06:00` |
+| `User-Agent` | Identificador del cliente | `WebhookPrestashop/1.0` |
+| `X-Webhook-Event` | Tipo de evento | `order.created`, `order.status_updated`, `order.cancelled`, `order_return.created`, `customer.created` o `customerMessage.created` |
+| `X-Webhook-Delivery` | UUID único de entrega (idempotencia) | `c56a4180-65aa-42ec-a945-5fd21dec0538` |
+| `X-Webhook-Timestamp` | Fecha y hora en ISO 8601 | `2026-10-18T23:30:00-06:00` |
 | `Authorization` | Token Bearer | `Bearer <tu_token_secreto>` |
-| `X-Bridge-Signature` | Firma HMAC SHA-256 del cuerpo JSON | `sha256=d3a8...` |
+| `X-Webhook-Signature` | Firma HMAC SHA-256 del cuerpo JSON | `sha256=d3a8...` |
 
 ---
 
@@ -498,7 +504,7 @@ Una vez instalado, ingresa a la configuración del módulo:
 const crypto = require('crypto');
 
 function verifySignature(req, secret) {
-  const signature = req.headers['x-bridge-signature'];
+  const signature = req.headers['x-webhook-signature'];
   if (!signature) return false;
 
   const expected = 'sha256=' + crypto
@@ -513,7 +519,7 @@ function verifySignature(req, secret) {
 ### PHP (Sitio receptor)
 ```php
 $secret = 'tu_token_secreto';
-$signatureHeader = $_SERVER['HTTP_X_BRIDGE_SIGNATURE'] ?? '';
+$signatureHeader = $_SERVER['HTTP_X_WEBHOOK_SIGNATURE'] ?? '';
 $rawBody = file_get_contents('php://input');
 
 $expectedSignature = 'sha256=' . hash_hmac('sha256', $rawBody, $secret);
@@ -535,7 +541,7 @@ import hashlib
 from fastapi import Request, HTTPException
 
 async def verify_signature(request: Request, secret: str):
-    signature = request.headers.get("X-Bridge-Signature")
+    signature = request.headers.get("X-Webhook-Signature")
     if not signature:
         raise HTTPException(status_code=401, detail="Firma faltante")
 

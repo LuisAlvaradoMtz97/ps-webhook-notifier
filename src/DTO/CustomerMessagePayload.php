@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,13 +10,13 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\DTO;
+namespace WebhookPrestashop\DTO;
 
 if (!defined('_PS_VERSION_')) {
     exit;
@@ -134,7 +134,7 @@ class CustomerMessagePayload implements PayloadInterface
             ],
             'message' => [
                 'id' => 99999,
-                'content' => 'Este es un mensaje de prueba emitido por el módulo Bridge PrestaShop.',
+                'content' => 'Este es un mensaje de prueba emitido por el módulo Webhook PrestaShop.',
                 'date_add' => date('Y-m-d H:i:s'),
                 'ip_address' => '127.0.0.1',
             ],
