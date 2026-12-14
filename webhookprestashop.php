@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,7 +10,7 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
@@ -20,9 +20,9 @@ if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-// Autoloader fallback para el namespace BridgePrestashop\
+// Autoloader fallback para el namespace WebhookPrestashop\
 spl_autoload_register(static function (string $class): void {
-    $prefix = 'BridgePrestashop\\';
+    $prefix = 'WebhookPrestashop\\';
     if (str_starts_with($class, $prefix)) {
         $relativeClass = substr($class, strlen($prefix));
         $file = __DIR__ . '/src/' . str_replace('\\', '/', $relativeClass) . '.php';
@@ -32,19 +32,19 @@ spl_autoload_register(static function (string $class): void {
     }
 });
 
-use BridgePrestashop\Config\ModuleConfig;
-use BridgePrestashop\Enum\TipoPruebas;
-use BridgePrestashop\Handler\CustomerEventHandler;
-use BridgePrestashop\Handler\CustomerMessageEventHandler;
-use BridgePrestashop\Handler\OrderEventHandler;
-use BridgePrestashop\Handler\OrderReturnEventHandler;
-use BridgePrestashop\HttpClient\WebhookSender;
+use WebhookPrestashop\Config\ModuleConfig;
+use WebhookPrestashop\Enum\TipoPruebas;
+use WebhookPrestashop\Handler\CustomerEventHandler;
+use WebhookPrestashop\Handler\CustomerMessageEventHandler;
+use WebhookPrestashop\Handler\OrderEventHandler;
+use WebhookPrestashop\Handler\OrderReturnEventHandler;
+use WebhookPrestashop\HttpClient\WebhookSender;
 
-class BridgePrestashop extends Module
+class WebhookPrestashop extends Module
 {
     public function __construct()
     {
-        $this->name = 'bridgeprestashop';
+        $this->name = 'webhookprestashop';
         $this->tab = 'administration';
         $this->version = '1.0.0';
         $this->author = 'Luis Eduardo Alvarado Martínez';
@@ -59,9 +59,9 @@ class BridgePrestashop extends Module
 
         parent::__construct();
 
-        $this->displayName = $this->l('Bridge PrestaShop');
+        $this->displayName = $this->l('Webhook PrestaShop');
         $this->description = $this->l('Send notifications via Webhook to third-party platforms when an order is created or updated.');
-        $this->confirmUninstall = $this->l('Are you sure you want to uninstall Bridge PrestaShop? The webhook configuration will be lost.');
+        $this->confirmUninstall = $this->l('Are you sure you want to uninstall Webhook PrestaShop? The webhook configuration will be lost.');
     }
 
     public function install(): bool
@@ -90,32 +90,32 @@ class BridgePrestashop extends Module
         $output = '';
 
         // Procesar guardado de configuración
-        if (Tools::isSubmit('submitBridgePrestashopConfig')) {
+        if (Tools::isSubmit('submitWebhookPrestashopConfig')) {
             $output .= $this->processConfiguration();
         }
 
         // Procesar pruebas de webhook
-        if (Tools::isSubmit('submitBridgePrestashopTest')) {
+        if (Tools::isSubmit('submitWebhookPrestashopTest')) {
             $output .= $this->processTestWebhook(TipoPruebas::PEDIDO_NUEVO);
         }
 
-        if (Tools::isSubmit('submitBridgePrestashopTestNotifyPedidoModificado')) {
+        if (Tools::isSubmit('submitWebhookPrestashopTestNotifyPedidoModificado')) {
             $output .= $this->processTestWebhook(TipoPruebas::PEDIDO_MODIFICADO);
         }
 
-        if (Tools::isSubmit('submitBridgePrestashopTestNewClient')) {
+        if (Tools::isSubmit('submitWebhookPrestashopTestNewClient')) {
             $output .= $this->processTestWebhook(TipoPruebas::CLIENTE_NUEVO);
         }
 
-        if (Tools::isSubmit('submitBridgePrestashopTestNewClientMessage')) {
+        if (Tools::isSubmit('submitWebhookPrestashopTestNewClientMessage')) {
             $output .= $this->processTestWebhook(TipoPruebas::MENSAJE_CLIENTE);
         }
 
-        if (Tools::isSubmit('submitBridgePrestashopTestOrderCancelled')) {
+        if (Tools::isSubmit('submitWebhookPrestashopTestOrderCancelled')) {
             $output .= $this->processTestWebhook(TipoPruebas::PEDIDO_CANCELADO);
         }
 
-        if (Tools::isSubmit('submitBridgePrestashopTestOrderReturn')) {
+        if (Tools::isSubmit('submitWebhookPrestashopTestOrderReturn')) {
             $output .= $this->processTestWebhook(TipoPruebas::DEVOLUCION_PEDIDO);
         }
 
@@ -256,7 +256,7 @@ class BridgePrestashop extends Module
         $helper->default_form_language = (int) Configuration::get('PS_LANG_DEFAULT');
         $helper->allow_employee_form_lang = Configuration::get('PS_BO_ALLOW_EMPLOYEE_FORM_LANG') ? Configuration::get('PS_BO_ALLOW_EMPLOYEE_FORM_LANG') : 0;
         $helper->identifier = $this->identifier;
-        $helper->submit_action = 'submitBridgePrestashopConfig';
+        $helper->submit_action = 'submitWebhookPrestashopConfig';
         $helper->currentIndex = $this->context->link->getAdminLink('AdminModules', false)
             . '&configure=' . $this->name . '&tab_module=' . $this->tab . '&module_name=' . $this->name;
         $helper->token = Tools::getAdminTokenLite('AdminModules');
@@ -280,13 +280,13 @@ class BridgePrestashop extends Module
         $fieldsForm = [
             'form' => [
                 'legend' => [
-                    'title' => $this->l('Configuración del Bridge de Notificaciones Webhook'),
+                    'title' => $this->l('Configuración de Webhook'),
                     'icon' => 'icon-cogs',
                 ],
                 'input' => [
                     [
                         'type' => 'switch',
-                        'label' => $this->l('Habilitar Bridge'),
+                        'label' => $this->l('Habilitar Webhook'),
                         'name' => ModuleConfig::KEY_ENABLED,
                         'is_bool' => true,
                         'desc' => $this->l('Activa o desactiva el envío de eventos de pedidos.'),
@@ -316,7 +316,7 @@ class BridgePrestashop extends Module
                         'label' => $this->l('Token / Clave Secreta'),
                         'name' => ModuleConfig::KEY_SECRET_TOKEN,
                         'size' => 60,
-                        'desc' => $this->l('Se enviará en la cabecera Authorization (Bearer <token>) y en la firma HMAC-SHA256 (X-Bridge-Signature) para que el receptor verifique la autenticidad.'),
+                        'desc' => $this->l('Se enviará en la cabecera Authorization (Bearer <token>) y en la firma HMAC-SHA256 (X-Webhook-Signature) para que el receptor verifique la autenticidad.'),
                     ],
                     [
                         'type' => 'text',
@@ -435,7 +435,7 @@ class BridgePrestashop extends Module
     private function renderTestDropdownHtml(): string
     {
         return '
-        <div class="btn-group dropup pull-left bridge-test-dropdown" style="margin-right: 10px;">
+        <div class="btn-group dropup pull-left webhook-test-dropdown" style="margin-right: 10px;">
             <button type="button" class="btn btn-info dropdown-toggle" data-toggle="dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false" style="padding: 6px 14px;">
                 <i class="process-icon-refresh icon-refresh"></i> 
                 <span>' . $this->l('Probar Webhook') . '</span> 
@@ -445,40 +445,40 @@ class BridgePrestashop extends Module
                 <li class="dropdown-header" style="padding: 6px 15px; font-weight: bold; color: #7a878e; text-transform: uppercase; font-size: 11px;">' . $this->l('Selecciona la prueba a ejecutar') . '</li>
                 <li class="divider" style="margin: 4px 0;"></li>
                 <li>
-                    <button type="submit" name="submitBridgePrestashopTest" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
+                    <button type="submit" name="submitWebhookPrestashopTest" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
                         <i class="icon-shopping-cart" style="margin-right: 8px; color: #25b9d7;"></i> ' . $this->l('Notificar Nuevo Pedido') . ' <small class="text-muted" style="color: #999;">(order.created)</small>
                     </button>
                 </li>
                 <li>
-                    <button type="submit" name="submitBridgePrestashopTestNotifyPedidoModificado" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
+                    <button type="submit" name="submitWebhookPrestashopTestNotifyPedidoModificado" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
                         <i class="icon-refresh" style="margin-right: 8px; color: #fbbb22;"></i> ' . $this->l('Notificar Modificación Pedido') . ' <small class="text-muted" style="color: #999;">(order.status_updated)</small>
                     </button>
                 </li>
                 <li>
-                    <button type="submit" name="submitBridgePrestashopTestNewClient" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
+                    <button type="submit" name="submitWebhookPrestashopTestNewClient" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
                         <i class="icon-user" style="margin-right: 8px; color: #72c279;"></i> ' . $this->l('Notificar Nuevo Cliente') . ' <small class="text-muted" style="color: #999;">(customer.created)</small>
                     </button>
                 </li>
                 <li>
-                    <button type="submit" name="submitBridgePrestashopTestNewClientMessage" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
+                    <button type="submit" name="submitWebhookPrestashopTestNewClientMessage" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
                         <i class="icon-envelope" style="margin-right: 8px; color: #8a6d3b;"></i> ' . $this->l('Notificar Mensaje Cliente') . ' <small class="text-muted" style="color: #999;">(customerMessage.created)</small>
                     </button>
                 </li>
                 <li>
-                    <button type="submit" name="submitBridgePrestashopTestOrderCancelled" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
+                    <button type="submit" name="submitWebhookPrestashopTestOrderCancelled" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
                         <i class="icon-ban" style="margin-right: 8px; color: #d9534f;"></i> ' . $this->l('Notificar Cancelación Pedido') . ' <small class="text-muted" style="color: #999;">(order.cancelled)</small>
                     </button>
                 </li>
                 <li>
-                    <button type="submit" name="submitBridgePrestashopTestOrderReturn" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
+                    <button type="submit" name="submitWebhookPrestashopTestOrderReturn" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
                         <i class="icon-reply" style="margin-right: 8px; color: #e08f95;"></i> ' . $this->l('Notificar Devolución Pedido') . ' <small class="text-muted" style="color: #999;">(order_return.created)</small>
                     </button>
                 </li>
             </ul>
         </div>
         <style>
-            .bridge-test-dropdown .dropdown-menu > li > button:hover,
-            .bridge-test-dropdown .dropdown-menu > li > button:focus {
+            .webhook-test-dropdown .dropdown-menu > li > button:hover,
+            .webhook-test-dropdown .dropdown-menu > li > button:focus {
                 background-color: #f5f5f5 !important;
                 color: #25b9d7 !important;
                 text-decoration: none !important;
@@ -489,9 +489,9 @@ class BridgePrestashop extends Module
         </style>
         <script>
             (function() {
-                function initBridgeDropdown() {
-                    var btn = document.querySelector(".bridge-test-dropdown .dropdown-toggle");
-                    var menu = document.querySelector(".bridge-test-dropdown .dropdown-menu");
+                function initWebhookDropdown() {
+                    var btn = document.querySelector(".webhook-test-dropdown .dropdown-toggle");
+                    var menu = document.querySelector(".webhook-test-dropdown .dropdown-menu");
                     if (!btn || !menu) return;
                     btn.addEventListener("click", function(e) {
                         e.preventDefault();
@@ -504,9 +504,9 @@ class BridgePrestashop extends Module
                     });
                 }
                 if (document.readyState === "loading") {
-                    document.addEventListener("DOMContentLoaded", initBridgeDropdown);
+                    document.addEventListener("DOMContentLoaded", initWebhookDropdown);
                 } else {
-                    initBridgeDropdown();
+                    initWebhookDropdown();
                 }
             })();
         </script>';
