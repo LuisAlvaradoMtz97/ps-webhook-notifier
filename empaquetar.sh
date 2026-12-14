@@ -4,7 +4,7 @@
 DIR_ACTUAL="$(cd "$(dirname "$0")" && pwd)"
 
 # 2. Definir el nombre de la nueva carpeta
-NOMBRE_CARPETA="bridgeprestashop"
+NOMBRE_CARPETA="webhookprestashop"
 RUTA_DESTINO="$DIR_ACTUAL/$NOMBRE_CARPETA"
 
 # Limpiar si ya existe una carpeta anterior para empezar limpio
@@ -40,7 +40,7 @@ find "$RUTA_DESTINO" -type d | while read -r dir; do
         cat << 'EOF' > "$dir/index.php"
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -50,7 +50,7 @@ find "$RUTA_DESTINO" -type d | while read -r dir; do
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 

@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,22 +10,22 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\Handler;
+namespace WebhookPrestashop\Handler;
 
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-use BridgePrestashop\Config\ModuleConfig;
-use BridgePrestashop\DTO\CustomerPayload;
-use BridgePrestashop\HttpClient\WebhookSender;
-use BridgePrestashop\Logger\BridgeLogger;
+use WebhookPrestashop\Config\ModuleConfig;
+use WebhookPrestashop\DTO\CustomerPayload;
+use WebhookPrestashop\HttpClient\WebhookSender;
+use WebhookPrestashop\Logger\WebhookLogger;
 use Customer;
 use Throwable;
 
@@ -51,7 +51,7 @@ class CustomerEventHandler
             /** @var Customer|null $customer */
             $customer = $params['newCustomer'] ?? $params['customer'] ?? null;
             if (!$customer instanceof Customer || !(int) $customer->id) {
-                BridgeLogger::warning('Se recibió un evento de nuevo cliente pero sin instancia válida de Customer.');
+                WebhookLogger::warning('Se recibió un evento de nuevo cliente pero sin instancia válida de Customer.');
 
                 return;
             }
@@ -59,7 +59,7 @@ class CustomerEventHandler
             $payload = CustomerPayload::fromCustomer($customer, 'customer.created');
             $this->sender->send($payload, (int) $customer->id);
         } catch (Throwable $e) {
-            BridgeLogger::error('Excepción no controlada en handleCustomerCreated: ' . $e->getMessage());
+            WebhookLogger::error('Excepción no controlada en handleCustomerCreated: ' . $e->getMessage());
         }
     }
 }

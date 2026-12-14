@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,26 +10,26 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\HttpClient;
+namespace WebhookPrestashop\HttpClient;
 
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-use BridgePrestashop\Config\ModuleConfig;
-use BridgePrestashop\DTO\CustomerMessagePayload;
-use BridgePrestashop\DTO\CustomerPayload;
-use BridgePrestashop\DTO\OrderPayload;
-use BridgePrestashop\DTO\OrderReturnPayload;
-use BridgePrestashop\DTO\PayloadInterface;
-use BridgePrestashop\Enum\TipoPruebas;
-use BridgePrestashop\Logger\BridgeLogger;
+use WebhookPrestashop\Config\ModuleConfig;
+use WebhookPrestashop\DTO\CustomerMessagePayload;
+use WebhookPrestashop\DTO\CustomerPayload;
+use WebhookPrestashop\DTO\OrderPayload;
+use WebhookPrestashop\DTO\OrderReturnPayload;
+use WebhookPrestashop\DTO\PayloadInterface;
+use WebhookPrestashop\Enum\TipoPruebas;
+use WebhookPrestashop\Logger\WebhookLogger;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\RequestOptions;
 use Throwable;
@@ -51,7 +51,7 @@ class WebhookSender
         $url = trim(ModuleConfig::getWebhookUrl());
         if (empty($url) || !filter_var($url, FILTER_VALIDATE_URL)) {
             $err = 'URL de Webhook inválida o no configurada.';
-            BridgeLogger::warning($err, $entityId);
+            WebhookLogger::warning($err, $entityId);
 
             return [
                 'success'     => false,
@@ -74,15 +74,15 @@ class WebhookSender
         $headers = [
             'Content-Type'       => 'application/json',
             'Accept'             => 'application/json',
-            'User-Agent'         => 'BridgePrestashop-Webhook/1.0',
-            'X-Bridge-Event'     => $eventName,
-            'X-Bridge-Delivery'  => $eventId,
-            'X-Bridge-Timestamp' => $timestamp,
+            'User-Agent'         => 'WebhookPrestashop/1.0',
+            'X-Webhook-Event'     => $eventName,
+            'X-Webhook-Delivery'  => $eventId,
+            'X-Webhook-Timestamp' => $timestamp,
         ];
 
         if (!empty($secret)) {
-            $headers['Authorization']      = 'Bearer ' . $secret;
-            $headers['X-Bridge-Signature'] = 'sha256=' . hash_hmac('sha256', $jsonBody, $secret);
+            $headers['Authorization']       = 'Bearer ' . $secret;
+            $headers['X-Webhook-Signature'] = 'sha256=' . hash_hmac('sha256', $jsonBody, $secret);
         }
 
         // Capturamos $this en una variable para que el closure pueda usarlo.
@@ -101,7 +101,7 @@ class WebhookSender
         );
 
         // Retornamos de forma inmediata — el envío real ocurrirá en el shutdown del proceso.
-        BridgeLogger::info(
+        WebhookLogger::info(
             sprintf('Webhook [%s] encolado para envío post-respuesta a %s', $eventName, $url),
             $entityId
         );
@@ -151,7 +151,7 @@ class WebhookSender
         $url = trim(ModuleConfig::getWebhookUrl());
         if (empty($url) || !filter_var($url, FILTER_VALIDATE_URL)) {
             $err = 'URL de Webhook inválida o no configurada.';
-            BridgeLogger::warning($err, $entityId);
+            WebhookLogger::warning($err, $entityId);
 
             return [
                 'success'     => false,
@@ -174,15 +174,15 @@ class WebhookSender
         $headers = [
             'Content-Type'       => 'application/json',
             'Accept'             => 'application/json',
-            'User-Agent'         => 'BridgePrestashop-Webhook/1.0',
-            'X-Bridge-Event'     => $eventName,
-            'X-Bridge-Delivery'  => $eventId,
-            'X-Bridge-Timestamp' => $timestamp,
+            'User-Agent'         => 'WebhookPrestashop/1.0',
+            'X-Webhook-Event'     => $eventName,
+            'X-Webhook-Delivery'  => $eventId,
+            'X-Webhook-Timestamp' => $timestamp,
         ];
 
         if (!empty($secret)) {
-            $headers['Authorization']      = 'Bearer ' . $secret;
-            $headers['X-Bridge-Signature'] = 'sha256=' . hash_hmac('sha256', $jsonBody, $secret);
+            $headers['Authorization']       = 'Bearer ' . $secret;
+            $headers['X-Webhook-Signature'] = 'sha256=' . hash_hmac('sha256', $jsonBody, $secret);
         }
 
         $startTime = microtime(true);
@@ -224,7 +224,7 @@ class WebhookSender
         $result['duration_ms'] = $durationMs;
 
         if ($result['success']) {
-            BridgeLogger::info(
+            WebhookLogger::info(
                 sprintf(
                     'Webhook [%s] enviado con éxito a %s (HTTP %d en %sms)',
                     $eventName,
@@ -235,7 +235,7 @@ class WebhookSender
                 $entityId
             );
         } else {
-            BridgeLogger::error(
+            WebhookLogger::error(
                 sprintf(
                     'Fallo al enviar Webhook [%s] a %s (HTTP %d, error: %s)',
                     $eventName,

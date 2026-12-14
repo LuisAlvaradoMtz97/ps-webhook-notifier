@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,22 +10,22 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\Handler;
+namespace WebhookPrestashop\Handler;
 
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-use BridgePrestashop\Config\ModuleConfig;
-use BridgePrestashop\DTO\OrderReturnPayload;
-use BridgePrestashop\HttpClient\WebhookSender;
-use BridgePrestashop\Logger\BridgeLogger;
+use WebhookPrestashop\Config\ModuleConfig;
+use WebhookPrestashop\DTO\OrderReturnPayload;
+use WebhookPrestashop\HttpClient\WebhookSender;
+use WebhookPrestashop\Logger\WebhookLogger;
 use OrderReturn;
 use Throwable;
 use Validate;
@@ -52,7 +52,7 @@ class OrderReturnEventHandler
             /** @var OrderReturn|null $orderReturn */
             $orderReturn = $params['orderReturn'] ?? $params['object'] ?? null;
             if (!$orderReturn instanceof OrderReturn || !(int) $orderReturn->id) {
-                BridgeLogger::warning('Se recibió un evento de devolución pero sin instancia válida de OrderReturn.');
+                WebhookLogger::warning('Se recibió un evento de devolución pero sin instancia válida de OrderReturn.');
 
                 return;
             }
@@ -64,7 +64,7 @@ class OrderReturnEventHandler
             $payload = OrderReturnPayload::fromOrderReturn($orderReturn, 'order_return.created');
             $this->sender->send($payload, (int) $orderReturn->id);
         } catch (Throwable $e) {
-            BridgeLogger::error('Excepción no controlada en handleOrderReturn: ' . $e->getMessage());
+            WebhookLogger::error('Excepción no controlada en handleOrderReturn: ' . $e->getMessage());
         }
     }
 }
