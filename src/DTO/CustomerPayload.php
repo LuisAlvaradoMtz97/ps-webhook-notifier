@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,13 +10,13 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\DTO;
+namespace WebhookPrestashop\DTO;
 use Configuration;
 use Customer;
 use Group;

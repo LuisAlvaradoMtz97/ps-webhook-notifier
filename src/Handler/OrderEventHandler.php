@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,22 +10,22 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\Handler;
+namespace WebhookPrestashop\Handler;
 
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-use BridgePrestashop\Config\ModuleConfig;
-use BridgePrestashop\DTO\OrderPayload;
-use BridgePrestashop\HttpClient\WebhookSender;
-use BridgePrestashop\Logger\BridgeLogger;
+use WebhookPrestashop\Config\ModuleConfig;
+use WebhookPrestashop\DTO\OrderPayload;
+use WebhookPrestashop\HttpClient\WebhookSender;
+use WebhookPrestashop\Logger\WebhookLogger;
 use Configuration;
 use Order;
 use Throwable;
@@ -51,7 +51,7 @@ class OrderEventHandler
         try {
             $order = $params['order'] ?? null;
             if (!$order instanceof Order || !(int) $order->id) {
-                BridgeLogger::warning('Se recibió un evento de nuevo pedido pero sin instancia válida de Order.');
+                WebhookLogger::warning('Se recibió un evento de nuevo pedido pero sin instancia válida de Order.');
 
                 return;
             }
@@ -59,7 +59,7 @@ class OrderEventHandler
             $payload = OrderPayload::fromOrder($order, 'order.created');
             $this->sender->send($payload, (int) $order->id);
         } catch (Throwable $e) {
-            BridgeLogger::error('Excepción no controlada en handleOrderCreated: ' . $e->getMessage());
+            WebhookLogger::error('Excepción no controlada en handleOrderCreated: ' . $e->getMessage());
         }
     }
 
@@ -100,7 +100,7 @@ class OrderEventHandler
                 $this->sender->send($payload, (int) $order->id);
             }
         } catch (Throwable $e) {
-            BridgeLogger::error('Excepción no controlada en handleOrderStatusUpdated: ' . $e->getMessage());
+            WebhookLogger::error('Excepción no controlada en handleOrderStatusUpdated: ' . $e->getMessage());
         }
     }
 }

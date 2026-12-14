@@ -2,7 +2,7 @@
 
 ## 1. Aclaración del Entorno
 
-Todos los cambios descritos a continuación están realizados en este proyecto local (`/home/luis/Documentos/bridgePrestashop/bridgeprestashop`).
+Todos los cambios descritos a continuación están realizados en este proyecto local (`webhookprestashop`).
 
 ---
 
@@ -39,9 +39,9 @@ flowchart TD
 | `src/Handler/CustomerEventHandler.php` | **[NUEVO]** | Handler que captura el hook `actionCustomerAccountAdd` con protección `try/catch` para despachar el webhook sin afectar la tienda. |
 | `src/DTO/OrderPayload.php` | **[MODIFICADO]** | Implementa `PayloadInterface` y enriquece la sección `customer` con `is_guest`, `default_group`, `groups`, `company`, `siret`, `ape` y `website`. |
 | `src/HttpClient/WebhookSender.php` | **[MODIFICADO]** | Ahora acepta cualquier `PayloadInterface` para enviar tanto pedidos como clientes sin duplicar código. |
-| `src/Config/ModuleConfig.php` | **[MODIFICADO]** | Agrega claves y métodos para `BRIDGEPRESTASHOP_NOTIFY_ORDERS` y `BRIDGEPRESTASHOP_NOTIFY_CUSTOMER`. |
+| `src/Config/ModuleConfig.php` | **[MODIFICADO]** | Agrega claves y métodos para `WEBHOOKPRESTASHOP_NOTIFY_ORDERS` y `WEBHOOKPRESTASHOP_NOTIFY_CUSTOMER`. |
 | `src/Handler/OrderEventHandler.php` | **[MODIFICADO]** | Evalúa `shouldNotifyOrders()`; descarta el envío de compras y cambios de estado si el switch está apagado. |
-| `bridgeprestashop.php` | **[MODIFICADO]** | Registra hook `actionCustomerAccountAdd`, define `hookActionCustomerAccountAdd()` y agrega switches independientes para pedidos y clientes en el Backoffice. |
+| `webhookprestashop.php` | **[MODIFICADO]** | Registra hook `actionCustomerAccountAdd`, define `hookActionCustomerAccountAdd()` y agrega switches independientes para pedidos y clientes en el Backoffice. |
 | `README.md` | **[MODIFICADO]** | Documentación de la nueva cabecera de evento, payload de cliente y payload enriquecido de orden. |
 | `ARCHITECTURE.md` | **[MODIFICADO]** | Catálogo técnico de arquitectura, nuevas clases y métodos. |
 

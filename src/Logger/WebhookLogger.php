@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,29 +10,29 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\Logger;
+namespace WebhookPrestashop\Logger;
 
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-use BridgePrestashop\Config\ModuleConfig;
+use WebhookPrestashop\Config\ModuleConfig;
 use PrestaShopLogger;
 
-class BridgeLogger
+class WebhookLogger
 {
     public const SEVERITY_INFO = 1;
     public const SEVERITY_WARNING = 2;
     public const SEVERITY_ERROR = 3;
     public const SEVERITY_FATAL = 4;
 
-    private const MODULE_PREFIX = '[BridgePrestashop] ';
+    private const MODULE_PREFIX = '[WebhookPrestashop] ';
 
     public static function log(string $message, int $severity = self::SEVERITY_INFO, ?int $orderId = null): void
     {

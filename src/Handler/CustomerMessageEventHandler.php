@@ -1,6 +1,6 @@
 <?php
 /**
- * 2026 Bridge PrestaShop
+ * 2026 Webhook PrestaShop
  *
  * NOTICE OF LICENSE
  *
@@ -10,22 +10,22 @@
  * https://opensource.org/licenses/afl-3.0.php
  *
  * @author    Luis Eduardo Alvarado Martínez <luis.alvaradomtz97@gmail.com>
- * @copyright 2026 Bridge PrestaShop
+ * @copyright 2026 Webhook PrestaShop
  * @license   https://opensource.org/licenses/afl-3.0.php Academic Free License (AFL 3.0)
  */
 
 declare(strict_types=1);
 
-namespace BridgePrestashop\Handler;
+namespace WebhookPrestashop\Handler;
 
 if (!defined('_PS_VERSION_')) {
     exit;
 }
 
-use BridgePrestashop\Config\ModuleConfig;
-use BridgePrestashop\DTO\CustomerMessagePayload;
-use BridgePrestashop\HttpClient\WebhookSender;
-use BridgePrestashop\Logger\BridgeLogger;
+use WebhookPrestashop\Config\ModuleConfig;
+use WebhookPrestashop\DTO\CustomerMessagePayload;
+use WebhookPrestashop\HttpClient\WebhookSender;
+use WebhookPrestashop\Logger\WebhookLogger;
 use CustomerMessage;
 use CustomerThread;
 use Throwable;
@@ -49,7 +49,7 @@ class CustomerMessageEventHandler
         try {
             $customerMessage = $params['object'] ?? null;
             if (!$customerMessage instanceof CustomerMessage || !(int) $customerMessage->id) {
-                BridgeLogger::warning('Se recibio un evento de mensaje de cliente pero sin instalcia valida de CustomerMessage.');
+                WebhookLogger::warning('Se recibio un evento de mensaje de cliente pero sin instalcia valida de CustomerMessage.');
 
                 return;
             }
@@ -62,7 +62,7 @@ class CustomerMessageEventHandler
             // Validación adicional: Asegurar que el hilo del cliente exista y tenga un cliente asociado
             $customerThread = new CustomerThread((int) $customerMessage->id_customer_thread);
             if (!Validate::isLoadedObject($customerThread) || !(int) $customerThread->id_customer) {
-                BridgeLogger::warning('El mensaje de cliente no está asociado a un CustomerThread válido.');
+                WebhookLogger::warning('El mensaje de cliente no está asociado a un CustomerThread válido.');
 
                 return;
             }
@@ -70,7 +70,7 @@ class CustomerMessageEventHandler
             $payload = CustomerMessagePayload::fromCustomerMessagePayload($customerMessage, 'customerMessage.created');
             $this->sender->send($payload, (int) $customerMessage->id);
         } catch (Throwable $e) {
-            BridgeLogger::error('Excepcion no controlada en handleCustomerMessageCreated: ' . $e->getMessage());
+            WebhookLogger::error('Excepcion no controlada en handleCustomerMessageCreated: ' . $e->getMessage());
         }
     }
 }
