@@ -23,16 +23,21 @@ Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado par
 * **Seguridad de nivel empresarial:**
   * Autenticación mediante `Authorization: Bearer <token>`.
   * Firma digital criptográfica `X-Webhook-Signature: sha256=<hash_hmac>` para verificar la integridad del payload en el receptor.
-* **Resiliencia y no bloqueo:**
+* **Resiliencia, cola persistente (Outbox) y no bloqueo:**
+  * **Modo híbrido con tabla en MySQL (`ps_webhookprestashop_events`):** cada evento se persiste antes de intentar enviarse, evitando pérdidas si PHP-FPM se queda sin memoria o sufre un fallo.
+  * Envío inmediato post-respuesta vía `register_shutdown_function` capturando únicamente el ID del evento.
+  * Rescate automático y reintentos con *backoff* exponencial mediante **Cron** protegido por token (`controllers/front/cron.php`), con guarda de memoria por lote.
+  * Retención automática de **7 días (1 semana)** de historial.
   * Timeout configurable (por defecto 5 segundos) para no degradar la velocidad del checkout ni afectar la experiencia del comprador.
   * Soporta **GuzzleHttp** (nativo de PrestaShop 9) con fallback transparente a **cURL**.
-* **Panel de Configuración:**
+* **Panel de Configuración y Monitor de Eventos:**
   * Activar / Desactivar el webhook.
   * URL del Webhook.
   * Clave Secreta / Token (con generador criptográfico aleatorio inicial).
   * Tiempo de espera (Timeout).
   * Verificación de certificados SSL.
   * Botón desplegable interactivo **"Probar Webhook"** en el pie del panel para verificar conectividad y esquema de cualquiera de los 6 eventos con datos simulados (mock) sin alterar la base de datos real.
+  * **Tabla visual de eventos en el Backoffice** (últimos 7 días) con filtros por estado (`Pendientes`, `En proceso`, `Enviados`, `Fallidos`), paginación, vista de payload JSON, comando Cron listo para copiar y botones para procesar cola o reintentar eventos.
 * **Logs integrados:**
   * Registro de envíos, códigos de estado HTTP y tiempos de respuesta visible en *Parámetros Avanzados > Registros / Logs*.
 
@@ -82,6 +87,7 @@ Una vez instalado, ingresa a la configuración del módulo:
 11. **Notificar mensajes recibidos por clientes:** Si está encendido, se envían notificaciones cuando un cliente envía un mensaje relacionado con su pedido (`customerMessage.created`). Si está apagado, se ignoran por completo.
 12. **Registrar logs en PrestaShop:** Auditoría de respuestas y errores en *Parámetros Avanzados > Registros*.
 13. Utiliza el botón desplegable **"Probar Webhook"** en el pie de página para simular cualquiera de los eventos en tiempo real.
+14. **Cron de respaldo:** Copia el comando `crontab` mostrado en el panel **Cola e Historial de Eventos Webhook** (se recomienda cada minuto: `* * * * *`) para garantizar el rescate de eventos pendientes y la purga automática de historial mayor a 7 días.
 
 ---
 

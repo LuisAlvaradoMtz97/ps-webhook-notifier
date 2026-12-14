@@ -36,10 +36,16 @@ El módulo sigue una arquitectura por capas desacoplada que garantiza que el pro
                        ▼
 ┌────────────────────────────────────────────────────────┐
 │ WebhookSender::send()                                  │
-│  - Genera cabeceras (X-Webhook-Delivery, Timestamp)    │
-│  - Calcula firma digital HMAC-SHA256                   │
-│  - Envía POST vía GuzzleHttp (o fallback a cURL)       │
-│  - Controla Timeout (por defecto 5s)                   │
+│  - Persiste evento en ps_webhookprestashop_events       │
+│  - Encola envío post-respuesta solo con ID numérico    │
+└──────────────────────┬─────────────────────────────────┘
+                       │
+                       ▼
+┌────────────────────────────────────────────────────────┐
+│ WebhookQueueProcessor (Shutdown o Cron de respaldo)    │
+│  - Reclama evento atómicamente (status = processing)   │
+│  - Envía POST vía GuzzleHttp/cURL con firma HMAC       │
+│  - Marca sent / reprograma backoff / purga > 7 días    │
 └──────────────────────┬─────────────────────────────────┘
                        │
                        ▼
@@ -56,14 +62,19 @@ El módulo sigue una arquitectura por capas desacoplada que garantiza que el pro
 
 ```text
 webhookprestashop/
-├── webhookprestashop.php          # Clase principal del módulo y registro de hooks
+├── webhookprestashop.php          # Clase principal del módulo, hooks y tabla visual de eventos
 ├── composer.json                 # Definición de dependencias y autoloading PSR-4
 ├── index.php                     # Archivo de protección de navegación directa
 ├── README.md                     # Guía de instalación, payloads y ejemplos receptores
 ├── ARCHITECTURE.md               # Esta documentación técnica
+├── controllers/
+│   └── front/
+│       └── cron.php              # Endpoint protegido por token para rescate y reintentos vía Cron
 └── src/
     ├── Config/
     │   └── ModuleConfig.php      # Constantes y gestión de configuración persistente
+    ├── Database/
+    │   └── SchemaInstaller.php   # Instalación/eliminación de tabla ps_webhookprestashop_events
     ├── DTO/
     │   ├── PayloadInterface.php        # Contrato base para payloads de webhook
     │   ├── OrderPayload.php            # DTO de pedidos (order.created, order.status_updated, order.cancelled)
@@ -79,8 +90,12 @@ webhookprestashop/
     │   └── CustomerMessageEventHandler.php     # Procesador de mensajes de contacto de pedidos
     ├── HttpClient/
     │   └── WebhookSender.php     # Cliente de transporte HTTP (Guzzle/cURL) y firmas HMAC
-    └── Logger/
-        └── WebhookLogger.php      # Canal de logging integrado en PrestaShop
+    ├── Logger/
+    │   └── WebhookLogger.php      # Canal de logging integrado en PrestaShop
+    ├── Repository/
+    │   └── WebhookEventRepository.php # Acceso SQL a la cola persistente y purga de 7 días
+    └── Service/
+        └── WebhookQueueProcessor.php  # Procesador de cola, backoff exponencial y guarda de memoria
 ```
 
 ---
