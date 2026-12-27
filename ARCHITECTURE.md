@@ -109,15 +109,14 @@ Clase central que hereda de `Module` e interactúa con el ecosistema de PrestaSh
 | Método | Tipo | Descripción |
 | :--- | :--- | :--- |
 | `__construct()` | Público | Define el identificador técnico (`webhookprestashop`), versión (`1.0.0`), pestaña de administración y compatibilidad mínima con PrestaShop 9.0.0+. |
-| `install()` | Público | Registra los hooks requeridos (`actionValidateOrder`, `actionOrderStatusPostUpdate`, `actionCartSave`, `actionCustomerAccountAdd`, `actionObjectCustomerMessageAddAfter`, `actionOrderReturn`, `actionObjectOrderReturnAddAfter`) e inicializa las opciones por defecto en la base de datos. |
+| `install()` | Público | Registra los hooks requeridos (`actionValidateOrder`, `actionOrderStatusPostUpdate`, `actionCustomerAccountAdd`, `actionObjectCustomerMessageAddAfter`, `actionOrderReturn`) e inicializa las opciones por defecto en la base de datos. |
 | `uninstall()` | Público | Limpia las opciones del módulo en la tabla `ps_configuration` y completa la desinstalación. |
 | `getContent()` | Público | Orquesta la pantalla del Backoffice: captura envíos de formulario, ejecuta pruebas manuales según el evento elegido y renderiza la vista. |
 | `hookActionValidateOrder(array $params)` | Público | Escucha el hook disparado tras crear y validar un pedido en la tienda y lo delega a `OrderEventHandler`. |
 | `hookActionOrderStatusPostUpdate(array $params)` | Público | Escucha cambios en el estado de un pedido (incluyendo cancelaciones) y lo delega a `OrderEventHandler`. |
 | `hookActionCustomerAccountAdd(array $params)` | Público | Escucha la creación/registro de un nuevo cliente y lo delega a `CustomerEventHandler`. |
 | `hookActionObjectCustomerMessageAddAfter(array $params)` | Público | Escucha la adición de mensajes directos de clientes en pedidos y lo delega a `CustomerMessageEventHandler`. |
-| `hookActionOrderReturn(array $params)` | Público | Escucha la solicitud de devolución enviada por un comprador desde su cuenta y lo delega a `OrderReturnEventHandler`. |
-| `hookActionObjectOrderReturnAddAfter(array $params)` | Público | Escucha la persistencia del objeto `OrderReturn` en base de datos y lo delega a `OrderReturnEventHandler`. |
+| `hookActionOrderReturn(array $params)` | Público | Escucha la solicitud de devolución enviada por un comprador desde su cuenta (tras guardarse los artículos con `addReturnDetail`) y lo delega a `OrderReturnEventHandler`. |
 | `processConfiguration()` | Privado | Sanitiza y persiste los valores enviados en el formulario del Backoffice (URL, token, timeout, switches). |
 | `processTestWebhook(TipoPruebas $tipoPrueba)` | Privado | Envía un payload de prueba síncrono al endpoint configurado según el tipo seleccionado y devuelve un banner contextual con el código HTTP y milisegundos transcurridos. |
 | `processQueueBatchAction()` | Privado | Ejecuta manualmente un lote de eventos pendientes listos (`processBatch(20)`). |
@@ -216,7 +215,7 @@ Encapsula y normaliza los datos de solicitudes de devolución de mercancía (`Or
 | `toArray()` | Público | Devuelve la representación en array asociativo de PHP. |
 | `toJson()` | Público | Serializa los datos a JSON. |
 | `getEventName()` | Público | Retorna el nombre del evento (`order_return.created`). |
-| `getEventId()` | Público | Retorna el identificador del evento (`ret_<id>_<timestamp>`). |
+| `getEventId()` | Público | Retorna el identificador determinista del evento (`ret_<id>`) para asegurar idempotencia. |
 
 ---
 
@@ -286,7 +285,7 @@ Capa intermedia de control para procesar solicitudes de devolución de mercancí
 | Método | Tipo | Descripción |
 | :--- | :--- | :--- |
 | `__construct(?WebhookSender $sender = null)` | Público | Permite inyección de dependencias para el cliente HTTP. |
-| `handleOrderReturn(array $params)` | Público | Captura `actionOrderReturn` y `actionObjectOrderReturnAddAfter`, valida la instancia de `OrderReturn` y despacha `order_return.created`. |
+| `handleOrderReturn(array $params)` | Público | Captura `actionOrderReturn` (disparado después de guardar los artículos de la devolución), valida la instancia de `OrderReturn` y despacha `order_return.created`. |
 
 ---
 

@@ -17,7 +17,7 @@ Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado par
   * `order.created`: Se ejecuta inmediatamente cuando el cliente confirma el pedido (`actionValidateOrder`), enriquecido con la clasificación completa del cliente (grupo por defecto, grupos asociados, tipo de cuenta particular o empresa B2B).
   * `order.status_updated`: Opcional, se ejecuta cuando el estado del pedido cambia en el Backoffice o por pasarelas de pago (`actionOrderStatusPostUpdate`).
   * `order.cancelled`: Opcional, se ejecuta automáticamente cuando el estado del pedido pasa a *Cancelado* (`PS_OS_CANCELED`) vía `actionOrderStatusPostUpdate`.
-  * `order_return.created`: Opcional, se ejecuta cuando un cliente solicita la devolución de mercancía desde su cuenta de cliente (`actionOrderReturn` / `actionObjectOrderReturnAddAfter`). Incluye motivo, estado y lista detallada de artículos devueltos.
+  * `order_return.created`: Opcional, se ejecuta cuando un cliente solicita la devolución de mercancía desde su cuenta de cliente (`actionOrderReturn`, una vez guardados los artículos devueltos). Incluye motivo, estado y lista detallada de artículos devueltos.
   * `customer.created`: Opcional, se ejecuta inmediatamente cuando un nuevo cliente se registra en la tienda (`actionCustomerAccountAdd`).
   * `customerMessage.created`: Opcional, se ejecuta inmediatamente cuando un cliente envía un mensaje directo referente a un pedido desde su cuenta (`actionObjectCustomerMessageAddAfter`). Omite automáticamente mensajes enviados por empleados desde el Backoffice.
 * **Seguridad de nivel empresarial:**
