@@ -120,8 +120,16 @@ Clase central que hereda de `Module` e interactúa con el ecosistema de PrestaSh
 | `hookActionObjectOrderReturnAddAfter(array $params)` | Público | Escucha la persistencia del objeto `OrderReturn` en base de datos y lo delega a `OrderReturnEventHandler`. |
 | `processConfiguration()` | Privado | Sanitiza y persiste los valores enviados en el formulario del Backoffice (URL, token, timeout, switches). |
 | `processTestWebhook(TipoPruebas $tipoPrueba)` | Privado | Envía un payload de prueba síncrono al endpoint configurado según el tipo seleccionado y devuelve un banner contextual con el código HTTP y milisegundos transcurridos. |
+| `processQueueBatchAction()` | Privado | Ejecuta manualmente un lote de eventos pendientes listos (`processBatch(20)`). |
+| `processRetryAllFailedAction()` | Privado | Fallback POST para reintentar un lote acotado de eventos `failed` sin saturar al receptor. |
+| `processRetrySelectedEventsAction()` | Privado | Fallback POST para reintentar los IDs marcados con checkboxes respetando tamaño de lote y bandera `webhook_allow_sent`. |
+| `processRetrySingleEventAction(int $idWebhookEvent, bool $allowSent)` | Privado | Reintenta o reenvía manualmente un evento puntual desde la tabla del Backoffice registrando el actor en logs. |
+| `handleAjaxRetryBatch()` | Privado | Endpoint AJAX interno (`POST` + sesión de empleado en `AdminModules`) para listar todos los fallidos (`list_failed`) y procesar lotes secuenciales (`process_batch`) en vivo desde la pestaña de eventos. |
+| `sendAdminJsonResponse(int $statusCode, array $payload)` | Privado | Limpia buffers de salida previos y emite una respuesta JSON limpia para el flujo AJAX del Backoffice. |
+| `resolveBatchSize()` / `normalizeEventIds()` / `getAdminActorLabel()` | Privado | Acotan el tamaño de lote (`1–50`), deduplican/sanitizan IDs recibidos e identifican al administrador para los logs de auditoría. |
 | `renderConfigurationForm()` | Privado | Construye el formulario visual usando el `HelperForm` oficial e inyecta el menú desplegable en el pie del panel. |
 | `renderTestDropdownHtml()` | Privado | Renderiza el componente interactivo Bootstrap Dropdown (`dropup`) con las opciones de prueba de los 6 eventos. |
+| `renderEventsPanel()` / `renderEventsRows()` | Privado | Renderizan la tabla de eventos con checkboxes, barra de acciones masivas, selector de lote, barra de progreso AJAX (con pausa de 1s entre lotes), botón `Reintentar` (`pending`/`failed`) y botón `Reenviar` con confirmación (`sent`). |
 
 ---
 
@@ -314,6 +322,41 @@ Auditoría y trazabilidad en el Backoffice.
 | `info(string $message, ?int $orderId)` | Estático | Registra envíos exitosos con tiempo de respuesta y código HTTP 2xx. |
 | `warning(string $message, ?int $orderId)` | Estático | Registra alertas menores o configuración incompleta. |
 | `error(string $message, ?int $orderId)` | Estático | Registra fallos de conexión, respuestas HTTP 4xx/5xx o timeouts. |
+
+---
+
+### 3.15. `WebhookPrestashop\Repository\WebhookEventRepository` (`src/Repository/WebhookEventRepository.php`)
+
+Capa de acceso SQL sobre la tabla `ps_webhookprestashop_events`.
+
+| Método | Tipo | Descripción |
+| :--- | :--- | :--- |
+| `enqueue(...)` | Público | Inserta un evento nuevo en estado `pending` (`INSERT IGNORE` para idempotencia). |
+| `claimEventById(int $idWebhookEvent)` | Público | Reclama de forma atómica un evento `pending` pasándolo a `processing`. |
+| `getEventById(int $idWebhookEvent)` | Público | Obtiene una fila puntual para validar estado previo y enriquecer auditoría antes de reintentar. |
+| `getReadyEventIds(int $limit)` | Público | Obtiene IDs `pending` cuyo `next_retry_at` es nulo o venció. |
+| `getFailedEventIds(int $limit = 0)` | Público | Obtiene los IDs de todos los eventos en estado `failed` ordenados del más antiguo al más reciente. |
+| `resetEventForImmediateRetry(int $idWebhookEvent, bool $allowSent = false)` | Público | Prepara un evento para reintento inmediato manteniendo JSON y `event_id`, otorgando 1 intento adicional (`GREATEST(max_attempts, attempts + 1)`). Incluye `sent` solo cuando `$allowSent` es `true`. |
+| `resetEventsForImmediateRetry(array $eventIds, bool $allowSent = false)` | Público | Versión masiva sanitizada para preparar múltiples IDs seleccionados para reintento inmediato. |
+| `resetAllFailedForRetry()` | Público | Reencola todos los eventos `failed` otorgando 1 intento adicional. |
+| `rescueStuckProcessing(int $timeoutMinutes)` | Público | Libera eventos que quedaron atorados en `processing` más allá del tiempo límite. |
+| `markSent(...)` / `markForRetry(...)` / `markFailed(...)` | Público | Actualizan estado, intentos, código HTTP, último error y timestamps tras cada intento. |
+| `purgeOlderThanDays(int $days)` | Público | Elimina eventos con antigüedad mayor a los días de retención (por defecto 7 días). |
+| `getStatusCounts()` / `getEvents(...)` | Público | Consultas de resumen por estado y listado paginado para el Backoffice. |
+
+---
+
+### 3.16. `WebhookPrestashop\Service\WebhookQueueProcessor` (`src/Service/WebhookQueueProcessor.php`)
+
+Orquestador de despacho de cola, *backoff* exponencial, reintentos manuales por lotes y guarda preventiva de memoria.
+
+| Método | Tipo | Descripción |
+| :--- | :--- | :--- |
+| `__construct(?WebhookSender $sender, ?WebhookEventRepository $repository)` | Público | Permite inyección de dependencias para pruebas y desacoplamiento. |
+| `processSingleEvent(int $idWebhookEvent)` | Público | Reclama y despacha un único evento `pending`, devolviendo resultado, `marked_failed`, `attempts` y `max_attempts`. |
+| `retryEventNow(int $idWebhookEvent, bool $allowSent = false, string $actor = 'Backoffice')` | Público | Valida estado permitido (`pending`, `failed`, o `sent` con `$allowSent = true`), prepara el evento para 1 intento adicional, despacha el mismo JSON/`event_id` y registra inicio y resultado en `WebhookLogger` (`WARNING` para reenvíos de `sent`, `INFO`/`ERROR` para el resto). |
+| `retrySelectedEvents(array $eventIds, bool $allowSent = false, int $batchSize = 10, string $actor = 'Backoffice')` | Público | Deduplica IDs, procesa hasta `$batchSize` (`1–50`) eventos por lote respetando el límite de memoria, omite estados no permitidos (como `processing`), devuelve `deferred_ids` si excede el lote y registra el resumen del lote en `WebhookLogger`. |
+| `processBatch(int $limit = 20)` | Público | Rescata procesos atorados, purga historial > 7 días y procesa un lote de eventos `pending` listos (usado por Cron y el botón manual de cola). |
 
 ---
 

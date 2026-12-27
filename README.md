@@ -37,9 +37,9 @@ Módulo para **PrestaShop 9+** (compatible con PHP 8.1, 8.2 y 8.3) diseñado par
   * Tiempo de espera (Timeout).
   * Verificación de certificados SSL.
   * Botón desplegable interactivo **"Probar Webhook"** en el pie del panel para verificar conectividad y esquema de cualquiera de los 6 eventos con datos simulados (mock) sin alterar la base de datos real.
-  * **Tabla visual de eventos en el Backoffice** (últimos 7 días) con filtros por estado (`Pendientes`, `En proceso`, `Enviados`, `Fallidos`), paginación, vista de payload JSON, comando Cron listo para copiar y botones para procesar cola o reintentar eventos.
+  * **Tabla visual de eventos en el Backoffice** (últimos 7 días) con filtros por estado (`Pendientes`, `En proceso`, `Enviados`, `Fallidos`), paginación, vista de payload JSON, comando Cron listo para copiar, **selección múltiple**, **reintentos por lotes** (con pausa entre lotes para no saturar al receptor) y **reenvío con alerta de confirmación** para eventos ya enviados.
 * **Logs integrados:**
-  * Registro de envíos, códigos de estado HTTP y tiempos de respuesta visible en *Parámetros Avanzados > Registros / Logs*.
+  * Registro de envíos, códigos de estado HTTP, tiempos de respuesta y **auditoría de reintentos/reenvíos manuales y por lotes** (actor administrador, estado previo, número de intento y resumen de lote) visible en *Parámetros Avanzados > Registros / Logs*.
 
 ---
 
@@ -88,6 +88,27 @@ Una vez instalado, ingresa a la configuración del módulo:
 12. **Registrar logs en PrestaShop:** Auditoría de respuestas y errores en *Parámetros Avanzados > Registros*.
 13. Utiliza el botón desplegable **"Probar Webhook"** en el pie de página para simular cualquiera de los eventos en tiempo real.
 14. **Cron de respaldo:** Copia el comando `crontab` mostrado en el panel **Cola e Historial de Eventos Webhook** (se recomienda cada minuto: `* * * * *`) para garantizar el rescate de eventos pendientes y la purga automática de historial mayor a 7 días.
+
+---
+
+## Reintentos manuales y por lotes (Backoffice)
+
+Desde la pestaña **Historial y Cola de Eventos**, solo los administradores autenticados en el Backoffice pueden reintentar eventos registrados en la base de datos:
+
+* **Mismo payload e idempotencia:** Todo reintento o reenvío despacha exactamente el mismo JSON, `event_id` y `event_timestamp` almacenados en `ps_webhookprestashop_events`.
+* **1 intento adicional por ejecución manual:** El reintento manual conserva los contadores actuales y aumenta `max_attempts` en `+1` si se había alcanzado el límite (`GREATEST(max_attempts, attempts + 1)`).
+* **Estados permitidos:**
+  * `pending` y `failed`: reintento directo individual (`Reintentar`) o en grupo.
+  * `sent`: reenvío individual (`Reenviar`) o incluido en selección múltiple **únicamente tras confirmar una alerta** que advierte posibles duplicados si el receptor no valida `event_id`.
+  * `processing`: bloqueado temporalmente (checkbox deshabilitado y sin botón) para evitar duplicar un envío en vuelo.
+* **Selección múltiple y procesamiento por lotes:**
+  * Checkboxes por fila y selector global de la página actual.
+  * **Tamaño de lote configurable** (`5`, `10`, `20` o `50` eventos; por defecto `10`).
+  * **Reintentar seleccionados:** procesa los eventos marcados de forma secuencial en lotes con una **pausa de 1 segundo entre lotes** para no saturar al sistema receptor.
+  * **Reintentar todos los fallidos (N):** consulta todos los eventos en estado `failed` en la base de datos (no solo la página visible) y los ejecuta por lotes con barra de progreso en vivo, botón **Detener** y botón **Actualizar tabla** al finalizar (incluye fallback por POST tradicional si `fetch` no está disponible).
+* **Auditoría en logs (*Parámetros Avanzados > Registros / Logs*):**
+  * Cada reintento manual y cada resumen de lote se registra indicando el administrador (`admin #ID (Nombre)`), ID de cola, `event_name`, `event_id`, estado previo, número de intento (`X/Y`), código HTTP, duración y error (si aplica).
+  * Los reenvíos de eventos previamente marcados como `sent` se registran siempre con severidad **`WARNING`**, incluso si los logs informativos están deshabilitados.
 
 ---
 
