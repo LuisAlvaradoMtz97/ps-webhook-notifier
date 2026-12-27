@@ -40,7 +40,7 @@ class OrderReturnEventHandler
     }
 
     /**
-     * Procesa la solicitud o registro de una devolución de pedido (actionOrderReturn / actionObjectOrderReturnAddAfter).
+     * Procesa la solicitud de una devolución de pedido (actionOrderReturn).
      */
     public function handleOrderReturn(array $params): void
     {
@@ -50,7 +50,7 @@ class OrderReturnEventHandler
 
         try {
             /** @var OrderReturn|null $orderReturn */
-            $orderReturn = $params['orderReturn'] ?? $params['object'] ?? null;
+            $orderReturn = $params['orderReturn'] ?? null;
             if (!$orderReturn instanceof OrderReturn || !(int) $orderReturn->id) {
                 WebhookLogger::warning('Se recibió un evento de devolución pero sin instancia válida de OrderReturn.');
 
