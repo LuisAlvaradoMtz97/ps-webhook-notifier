@@ -72,11 +72,9 @@ class WebhookPrestashop extends Module
         return parent::install()
             && $this->registerHook('actionValidateOrder')
             && $this->registerHook('actionOrderStatusPostUpdate')
-            && $this->registerHook('actionCartSave')
             && $this->registerHook('actionCustomerAccountAdd')
             && $this->registerHook('actionObjectCustomerMessageAddAfter')
             && $this->registerHook('actionOrderReturn')
-            && $this->registerHook('actionObjectOrderReturnAddAfter')
             && ModuleConfig::installDefaults()
             && SchemaInstaller::install();
     }
@@ -196,25 +194,11 @@ class WebhookPrestashop extends Module
         $handler->handleCustomerCreated($params);
     }
 
-    public function hookActionCartSave(array $params): void
-    {
-        $handler = new CustomerEventHandler();
-        $handler->handleCustomerCreated($params);
-    }
-
     /**
      * Hook disparado al solicitar una devolución de pedido desde la cuenta de cliente.
+     * Se ejecuta en PrestaShop después de persistir los artículos devueltos (addReturnDetail).
      */
     public function hookActionOrderReturn(array $params): void
-    {
-        $handler = new OrderReturnEventHandler();
-        $handler->handleOrderReturn($params);
-    }
-
-    /**
-     * Hook disparado tras crearse un registro de devolución de pedido en PrestaShop.
-     */
-    public function hookActionObjectOrderReturnAddAfter(array $params): void
     {
         $handler = new OrderReturnEventHandler();
         $handler->handleOrderReturn($params);

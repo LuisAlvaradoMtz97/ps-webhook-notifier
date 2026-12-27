@@ -73,10 +73,12 @@ class OrderReturnPayload implements PayloadInterface
             // Fallback seguro sin depender de la base de datos
         }
 
-        // Productos a devolver
+        // Productos a devolver (cruza order_return_detail con los productos del pedido para incluir IDs y nombre)
         $returnedItems = [];
         try {
-            $rawDetails = OrderReturn::getOrdersReturnDetail((int) $orderReturn->id);
+            $rawDetails = Validate::isLoadedObject($order)
+                ? OrderReturn::getOrdersReturnProducts((int) $orderReturn->id, $order)
+                : OrderReturn::getOrdersReturnDetail((int) $orderReturn->id);
             if (is_array($rawDetails)) {
                 foreach ($rawDetails as $item) {
                     $returnedItems[] = [
@@ -94,7 +96,7 @@ class OrderReturnPayload implements PayloadInterface
 
         $data = [
             'event' => $eventName,
-            'event_id' => 'ret_' . $orderReturn->id . '_' . time(),
+            'event_id' => 'ret_' . (int) $orderReturn->id,
             'timestamp' => date('c'),
             'shop' => [
                 'id' => $idShop,
