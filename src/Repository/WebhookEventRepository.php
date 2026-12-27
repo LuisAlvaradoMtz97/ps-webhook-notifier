@@ -243,11 +243,61 @@ class WebhookEventRepository
     }
 
     /**
-     * Prepara un evento específico (pending o failed) para reintento manual inmediato.
+     * Obtiene una fila de evento por su ID primario.
+     *
+     * @return array<string, mixed>|null
      */
-    public function resetEventForImmediateRetry(int $idWebhookEvent): bool
+    public function getEventById(int $idWebhookEvent): ?array
+    {
+        if ($idWebhookEvent <= 0) {
+            return null;
+        }
+
+        $table = $this->getTable();
+        $sql = 'SELECT * FROM `' . bqSQL($table) . '` WHERE `id_webhook_event` = ' . $idWebhookEvent;
+        $row = Db::getInstance()->getRow($sql);
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * Obtiene los IDs de todos los eventos fallidos ordenados del más antiguo al más reciente.
+     *
+     * @return int[]
+     */
+    public function getFailedEventIds(int $limit = 0): array
     {
         $table = $this->getTable();
+        $sql = 'SELECT `id_webhook_event`
+            FROM `' . bqSQL($table) . '`
+            WHERE `status` = \'' . pSQL(self::STATUS_FAILED) . '\'
+            ORDER BY `created_at` ASC, `id_webhook_event` ASC';
+
+        if ($limit > 0) {
+            $sql .= ' LIMIT ' . $limit;
+        }
+
+        $rows = Db::getInstance()->executeS($sql);
+        if (!is_array($rows)) {
+            return [];
+        }
+
+        $ids = [];
+        foreach ($rows as $row) {
+            $ids[] = (int) $row['id_webhook_event'];
+        }
+
+        return $ids;
+    }
+
+    /**
+     * Prepara un evento específico para reintento manual inmediato (otorga 1 intento adicional).
+     * Por defecto permite "pending" y "failed"; con $allowSent = true también permite reenviar "sent".
+     */
+    public function resetEventForImmediateRetry(int $idWebhookEvent, bool $allowSent = false): bool
+    {
+        $table = $this->getTable();
+        $allowedStatusesSql = $this->buildAllowedRetryStatusesSql($allowSent);
 
         $sql = 'UPDATE `' . bqSQL($table) . '`
             SET `status` = \'' . pSQL(self::STATUS_PENDING) . '\',
@@ -255,11 +305,43 @@ class WebhookEventRepository
                 `locked_at` = NULL,
                 `max_attempts` = GREATEST(`max_attempts`, `attempts` + 1)
             WHERE `id_webhook_event` = ' . $idWebhookEvent . '
-              AND `status` IN (\'' . pSQL(self::STATUS_PENDING) . '\', \'' . pSQL(self::STATUS_FAILED) . '\')';
+              AND `status` IN (' . $allowedStatusesSql . ')';
 
         $db = Db::getInstance();
 
         return (bool) $db->execute($sql) && (int) $db->Affected_Rows() > 0;
+    }
+
+    /**
+     * Prepara múltiples eventos seleccionados para reintento manual inmediato (otorga 1 intento adicional).
+     *
+     * @param int[] $eventIds
+     */
+    public function resetEventsForImmediateRetry(array $eventIds, bool $allowSent = false): int
+    {
+        $sanitizedIds = $this->sanitizeEventIds($eventIds);
+        if (empty($sanitizedIds)) {
+            return 0;
+        }
+
+        $table = $this->getTable();
+        $allowedStatusesSql = $this->buildAllowedRetryStatusesSql($allowSent);
+        $idsSql = implode(',', $sanitizedIds);
+        $db = Db::getInstance();
+
+        $sql = 'UPDATE `' . bqSQL($table) . '`
+            SET `status` = \'' . pSQL(self::STATUS_PENDING) . '\',
+                `next_retry_at` = NULL,
+                `locked_at` = NULL,
+                `max_attempts` = GREATEST(`max_attempts`, `attempts` + 1)
+            WHERE `id_webhook_event` IN (' . $idsSql . ')
+              AND `status` IN (' . $allowedStatusesSql . ')';
+
+        if (!$db->execute($sql)) {
+            return 0;
+        }
+
+        return (int) $db->Affected_Rows();
     }
 
     /**
@@ -382,5 +464,37 @@ class WebhookEventRepository
             'page' => $page,
             'total_pages' => $totalPages,
         ];
+    }
+
+    private function buildAllowedRetryStatusesSql(bool $allowSent): string
+    {
+        $statuses = [
+            '\'' . pSQL(self::STATUS_PENDING) . '\'',
+            '\'' . pSQL(self::STATUS_FAILED) . '\'',
+        ];
+
+        if ($allowSent) {
+            $statuses[] = '\'' . pSQL(self::STATUS_SENT) . '\'';
+        }
+
+        return implode(', ', $statuses);
+    }
+
+    /**
+     * @param array<int|string, mixed> $eventIds
+     *
+     * @return int[]
+     */
+    private function sanitizeEventIds(array $eventIds): array
+    {
+        $clean = [];
+        foreach ($eventIds as $id) {
+            $intId = (int) $id;
+            if ($intId > 0) {
+                $clean[$intId] = $intId;
+            }
+        }
+
+        return array_values($clean);
     }
 }

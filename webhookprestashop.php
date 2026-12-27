@@ -126,6 +126,11 @@ class WebhookPrestashop extends Module
             $output .= $this->processTestWebhook(TipoPruebas::DEVOLUCION_PEDIDO);
         }
 
+        // Petición AJAX del Backoffice para procesar reintentos por lotes sin saturar al receptor
+        if ((string) Tools::getValue('webhook_ajax_retry', '') === '1') {
+            $this->handleAjaxRetryBatch();
+        }
+
         // Procesar acciones sobre la cola de eventos
         if (Tools::isSubmit('submitWebhookPrestashopProcessQueue')) {
             $output .= $this->processQueueBatchAction();
@@ -135,8 +140,16 @@ class WebhookPrestashop extends Module
             $output .= $this->processRetryAllFailedAction();
         }
 
+        if (Tools::isSubmit('submitWebhookPrestashopRetrySelected')) {
+            $output .= $this->processRetrySelectedEventsAction();
+        }
+
         if (Tools::isSubmit('submitWebhookPrestashopRetryEvent')) {
-            $output .= $this->processRetrySingleEventAction((int) Tools::getValue('submitWebhookPrestashopRetryEvent'));
+            $allowSent = (string) Tools::getValue('webhook_allow_sent', '0') === '1';
+            $output .= $this->processRetrySingleEventAction(
+                (int) Tools::getValue('submitWebhookPrestashopRetryEvent'),
+                $allowSent
+            );
         }
 
         if (Tools::isSubmit('submitWebhookPrestashopRegenerateCronToken')) {
@@ -557,39 +570,112 @@ class WebhookPrestashop extends Module
 
     private function processRetryAllFailedAction(): string
     {
-        $requeued = (new WebhookEventRepository())->resetAllFailedForRetry();
-        if ($requeued === 0) {
+        $failedIds = (new WebhookEventRepository())->getFailedEventIds();
+        if (empty($failedIds)) {
             return $this->displayConfirmation($this->l('No hay eventos fallidos para reintentar.'));
         }
 
-        $stats = (new WebhookQueueProcessor())->processBatch(20);
-
-        return $this->displayConfirmation(
-            sprintf(
-                $this->l('Se reencolaron %d eventos fallidos. Enviados: %d | Reprogramados: %d | Fallidos: %d'),
-                $requeued,
-                $stats['sent'],
-                $stats['retried'],
-                $stats['failed']
-            )
+        $batchSize = $this->resolveBatchSize();
+        $stats = (new WebhookQueueProcessor())->retrySelectedEvents(
+            $failedIds,
+            false,
+            $batchSize,
+            $this->getAdminActorLabel()
         );
+        $remaining = count($stats['deferred_ids']);
+
+        $message = sprintf(
+            $this->l('Lote de eventos fallidos procesado (máx. %d por lote). Procesados: %d | Enviados: %d | Reprogramados: %d | Fallidos: %d | Omitidos: %d'),
+            $batchSize,
+            $stats['processed'],
+            $stats['sent'],
+            $stats['retried'],
+            $stats['failed'],
+            $stats['skipped']
+        );
+
+        if ($remaining > 0) {
+            $message .= ' | ' . sprintf(
+                $this->l('Quedan %d eventos fallidos pendientes para el siguiente lote.'),
+                $remaining
+            );
+        }
+
+        return $this->displayConfirmation($message);
     }
 
-    private function processRetrySingleEventAction(int $idWebhookEvent): string
+    private function processRetrySelectedEventsAction(): string
+    {
+        $rawIds = Tools::getValue('webhook_event_ids', []);
+        if (!is_array($rawIds)) {
+            $rawIds = explode(',', (string) $rawIds);
+        }
+
+        $eventIds = $this->normalizeEventIds($rawIds);
+        if (empty($eventIds)) {
+            return $this->displayError($this->l('Debes seleccionar al menos un evento para reintentar.'));
+        }
+
+        $allowSent = (string) Tools::getValue('webhook_allow_sent', '0') === '1';
+        $batchSize = $this->resolveBatchSize();
+        $stats = (new WebhookQueueProcessor())->retrySelectedEvents(
+            $eventIds,
+            $allowSent,
+            $batchSize,
+            $this->getAdminActorLabel()
+        );
+        $remaining = count($stats['deferred_ids']);
+
+        $message = sprintf(
+            $this->l('Reintento de eventos seleccionados (lote de %d). Procesados: %d | Enviados: %d | Reprogramados: %d | Fallidos: %d | Omitidos: %d'),
+            $batchSize,
+            $stats['processed'],
+            $stats['sent'],
+            $stats['retried'],
+            $stats['failed'],
+            $stats['skipped']
+        );
+
+        if ($remaining > 0) {
+            $message .= ' | ' . sprintf(
+                $this->l('Restan %d eventos seleccionados sin procesar para evitar saturar al receptor.'),
+                $remaining
+            );
+        }
+
+        return $this->displayConfirmation($message);
+    }
+
+    private function processRetrySingleEventAction(int $idWebhookEvent, bool $allowSent = false): string
     {
         if ($idWebhookEvent <= 0) {
             return $this->displayError($this->l('Identificador de evento inválido.'));
         }
 
-        $result = (new WebhookQueueProcessor())->retryEventNow($idWebhookEvent);
+        $result = (new WebhookQueueProcessor())->retryEventNow(
+            $idWebhookEvent,
+            $allowSent,
+            $this->getAdminActorLabel()
+        );
         if (!$result['claimed']) {
-            return $this->displayError($this->l('No se pudo reclamar el evento (puede estar enviándose o ya completado).'));
+            return $this->displayError(
+                sprintf(
+                    $this->l('No se pudo reintentar el evento #%d: %s'),
+                    $idWebhookEvent,
+                    $result['error'] ?? $this->l('puede estar enviándose o no disponible.')
+                )
+            );
         }
 
+        $wasSent = ($result['previous_status'] === WebhookEventRepository::STATUS_SENT);
         if ($result['success']) {
+            $template = $wasSent
+                ? $this->l('Evento #%d reenviado manualmente con éxito (HTTP %d en %s ms).')
+                : $this->l('Evento #%d reintentado con éxito (HTTP %d en %s ms).');
+
             return $this->displayConfirmation(
                 sprintf(
-                    $this->l('Evento #%d reenviado con éxito (HTTP %d en %s ms).'),
+                    $template,
                     $idWebhookEvent,
                     $result['http_code'],
                     $result['duration_ms']
@@ -607,10 +693,123 @@ class WebhookPrestashop extends Module
         );
     }
 
+    private function handleAjaxRetryBatch(): void
+    {
+        $method = strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        if ($method !== 'POST') {
+            $this->sendAdminJsonResponse(405, [
+                'success' => false,
+                'error' => 'Método no permitido. Usa POST.',
+            ]);
+        }
+
+        if (!isset($this->context->employee) || (int) $this->context->employee->id <= 0) {
+            $this->sendAdminJsonResponse(403, [
+                'success' => false,
+                'error' => 'Acceso denegado: sesión de administrador requerida.',
+            ]);
+        }
+
+        $action = trim((string) Tools::getValue('webhook_action', 'process_batch'));
+        if ($action === 'list_failed') {
+            $failedIds = (new WebhookEventRepository())->getFailedEventIds();
+            $this->sendAdminJsonResponse(200, [
+                'success' => true,
+                'ids' => $failedIds,
+                'total' => count($failedIds),
+            ]);
+        }
+
+        $rawIds = Tools::getValue('webhook_event_ids', []);
+        if (!is_array($rawIds)) {
+            $rawIds = explode(',', (string) $rawIds);
+        }
+
+        $eventIds = $this->normalizeEventIds($rawIds);
+        if (empty($eventIds)) {
+            $this->sendAdminJsonResponse(400, [
+                'success' => false,
+                'error' => 'No se recibieron eventos válidos para procesar.',
+            ]);
+        }
+
+        $allowSent = (string) Tools::getValue('webhook_allow_sent', '0') === '1';
+        $batchSize = $this->resolveBatchSize();
+        $stats = (new WebhookQueueProcessor())->retrySelectedEvents(
+            $eventIds,
+            $allowSent,
+            $batchSize,
+            $this->getAdminActorLabel()
+        );
+
+        $this->sendAdminJsonResponse(200, [
+            'success' => true,
+            'batch_size' => $batchSize,
+            'stats' => $stats,
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function sendAdminJsonResponse(int $statusCode, array $payload): void
+    {
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+
+        http_response_code($statusCode);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+
+        $json = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        echo $json !== false ? $json : '{}';
+        exit;
+    }
+
+    private function resolveBatchSize(): int
+    {
+        $batchSize = (int) Tools::getValue('webhook_batch_size', 10);
+
+        return min(50, max(1, $batchSize));
+    }
+
+    /**
+     * @param array<int|string, mixed> $rawIds
+     *
+     * @return int[]
+     */
+    private function normalizeEventIds(array $rawIds): array
+    {
+        $clean = [];
+        foreach ($rawIds as $id) {
+            $intId = (int) trim((string) $id);
+            if ($intId > 0) {
+                $clean[$intId] = $intId;
+            }
+        }
+
+        return array_values($clean);
+    }
+
+    private function getAdminActorLabel(): string
+    {
+        if (isset($this->context->employee) && (int) $this->context->employee->id > 0) {
+            $fullName = trim((string) $this->context->employee->firstname . ' ' . (string) $this->context->employee->lastname);
+
+            return $fullName !== ''
+                ? sprintf('admin #%d (%s)', (int) $this->context->employee->id, $fullName)
+                : sprintf('admin #%d', (int) $this->context->employee->id);
+        }
+
+        return 'Backoffice';
+    }
+
     private function resolveActiveTab(): string
     {
         $isEventsAction = Tools::isSubmit('submitWebhookPrestashopProcessQueue')
             || Tools::isSubmit('submitWebhookPrestashopRetryFailed')
+            || Tools::isSubmit('submitWebhookPrestashopRetrySelected')
             || Tools::isSubmit('submitWebhookPrestashopRetryEvent')
             || Tools::isSubmit('submitWebhookPrestashopRegenerateCronToken')
             || (string) Tools::getValue('webhook_tab', '') === 'events'
@@ -723,6 +922,14 @@ class WebhookPrestashop extends Module
         $rowsHtml = $this->renderEventsRows($eventsPage['items'], $baseAdminUrl, $statusFilter, $eventsPage['page']);
         $paginationHtml = $this->renderEventsPagination($baseAdminUrl, $statusFilter, $eventsPage['page'], $eventsPage['total_pages']);
 
+        $bulkActionUrl = $baseAdminUrl
+            . ($statusFilter !== '' ? '&webhook_status=' . urlencode($statusFilter) : '')
+            . '&webhook_page=' . $eventsPage['page']
+            . '#webhook-events-panel';
+        $ajaxRetryUrl = $baseAdminUrl . '&webhook_ajax_retry=1';
+        $failedCount = (int) $counts['failed'];
+        $failedDisabledAttr = $failedCount === 0 ? ' disabled="disabled"' : '';
+
         return '
         <div class="panel" id="webhook-events-panel">
             <div class="panel-heading">
@@ -747,21 +954,59 @@ class WebhookPrestashop extends Module
                     </div>
                 </div>
             </div>
-            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 15px;">
+            <form id="webhook-bulk-retry-form" method="post" action="' . $this->escapeHtml($bulkActionUrl) . '" style="display: none;">
+                <input type="hidden" name="webhook_allow_sent" id="webhook-bulk-allow-sent" value="0">
+            </form>
+            <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;">
                 <div>' . $filtersHtml . '</div>
-                <form method="post" action="' . $this->escapeHtml($baseAdminUrl) . '" style="display: flex; gap: 8px; margin: 0;">
-                    <button type="submit" name="submitWebhookPrestashopProcessQueue" class="btn btn-primary btn-sm">
-                        <i class="icon-play"></i> ' . $this->l('Procesar cola ahora') . '
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+                    <label for="webhook-batch-size" style="margin: 0; font-weight: normal; font-size: 12px; color: #555;">
+                        ' . $this->l('Tamaño de lote:') . '
+                        <select id="webhook-batch-size" name="webhook_batch_size" form="webhook-bulk-retry-form" class="form-control input-sm" style="display: inline-block; width: auto; margin-left: 4px;">
+                            <option value="5">5</option>
+                            <option value="10" selected="selected">10</option>
+                            <option value="20">20</option>
+                            <option value="50">50</option>
+                        </select>
+                    </label>
+                    <span id="webhook-selected-counter" class="text-muted" style="font-size: 12px;">0 ' . $this->l('seleccionados') . '</span>
+                    <button type="submit" id="webhook-btn-retry-selected" name="submitWebhookPrestashopRetrySelected" form="webhook-bulk-retry-form" class="btn btn-info btn-sm" disabled="disabled">
+                        <i class="icon-check-square-o"></i> ' . $this->l('Reintentar seleccionados') . '
                     </button>
-                    <button type="submit" name="submitWebhookPrestashopRetryFailed" class="btn btn-warning btn-sm">
-                        <i class="icon-refresh"></i> ' . $this->l('Reintentar fallidos') . '
+                    <button type="submit" id="webhook-btn-retry-all-failed" name="submitWebhookPrestashopRetryFailed" form="webhook-bulk-retry-form" class="btn btn-warning btn-sm"' . $failedDisabledAttr . '>
+                        <i class="icon-refresh"></i> ' . $this->l('Reintentar todos los fallidos') . ' (' . $failedCount . ')
                     </button>
-                </form>
+                    <form method="post" action="' . $this->escapeHtml($baseAdminUrl) . '" style="margin: 0;">
+                        <button type="submit" name="submitWebhookPrestashopProcessQueue" class="btn btn-primary btn-sm">
+                            <i class="icon-play"></i> ' . $this->l('Procesar cola ahora') . '
+                        </button>
+                    </form>
+                </div>
+            </div>
+            <div id="webhook-batch-progress" class="alert alert-info" style="display: none; margin-bottom: 12px;">
+                <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px;">
+                    <strong id="webhook-batch-progress-title">' . $this->l('Preparando lotes...') . '</strong>
+                    <div style="display: flex; gap: 6px;">
+                        <button type="button" id="webhook-batch-stop-btn" class="btn btn-danger btn-xs">
+                            <i class="icon-stop"></i> ' . $this->l('Detener') . '
+                        </button>
+                        <button type="button" id="webhook-batch-reload-btn" class="btn btn-default btn-xs" style="display: none;">
+                            <i class="icon-refresh"></i> ' . $this->l('Actualizar tabla') . '
+                        </button>
+                    </div>
+                </div>
+                <div class="progress" style="margin-bottom: 6px; height: 14px;">
+                    <div id="webhook-batch-progress-bar" class="progress-bar progress-bar-striped active" role="progressbar" style="width: 0%;"></div>
+                </div>
+                <small id="webhook-batch-progress-stats"></small>
             </div>
             <div class="table-responsive">
                 <table class="table table-striped table-hover">
                     <thead>
                         <tr>
+                            <th style="width: 34px; text-align: center;">
+                                <input type="checkbox" id="webhook-select-all" title="' . $this->l('Seleccionar todos en esta página') . '">
+                            </th>
                             <th>' . $this->l('ID') . '</th>
                             <th>' . $this->l('Evento') . '</th>
                             <th>' . $this->l('Entidad') . '</th>
@@ -781,14 +1026,332 @@ class WebhookPrestashop extends Module
         </div>
         <script>
             (function() {
-                document.addEventListener("click", function(e) {
-                    var btn = e.target.closest(".js-webhook-toggle-payload");
-                    if (!btn) return;
-                    var targetId = btn.getAttribute("data-target");
-                    var row = document.getElementById(targetId);
-                    if (!row) return;
-                    row.style.display = row.style.display === "none" ? "table-row" : "none";
+                var ajaxUrl = ' . json_encode($ajaxRetryUrl) . ';
+                var statusSent = ' . json_encode(WebhookEventRepository::STATUS_SENT) . ';
+                var batchPauseMs = 1000;
+                var stopRequested = false;
+                var isRunning = false;
+
+                function getSelectableCheckboxes() {
+                    return Array.prototype.slice.call(document.querySelectorAll(".js-webhook-event-checkbox:not(:disabled)"));
+                }
+
+                function getCheckedCheckboxes() {
+                    return Array.prototype.slice.call(document.querySelectorAll(".js-webhook-event-checkbox:checked"));
+                }
+
+                function updateSelectionUi() {
+                    var selectable = getSelectableCheckboxes();
+                    var checked = getCheckedCheckboxes();
+                    var sentCount = checked.filter(function(cb) {
+                        return cb.getAttribute("data-status") === statusSent;
+                    }).length;
+
+                    var counter = document.getElementById("webhook-selected-counter");
+                    var retrySelectedBtn = document.getElementById("webhook-btn-retry-selected");
+                    var selectAll = document.getElementById("webhook-select-all");
+
+                    if (counter) {
+                        var text = checked.length + (checked.length === 1 ? " seleccionado" : " seleccionados");
+                        if (sentCount > 0) {
+                            text += " (" + sentCount + (sentCount === 1 ? " enviado" : " enviados") + ")";
+                        }
+                        counter.textContent = text;
+                    }
+
+                    if (retrySelectedBtn && !isRunning) {
+                        retrySelectedBtn.disabled = checked.length === 0;
+                    }
+
+                    if (selectAll) {
+                        selectAll.checked = selectable.length > 0 && checked.length === selectable.length;
+                        selectAll.indeterminate = checked.length > 0 && checked.length < selectable.length;
+                    }
+                }
+
+                function setControlsRunning(running) {
+                    isRunning = running;
+                    var retrySelectedBtn = document.getElementById("webhook-btn-retry-selected");
+                    var retryAllBtn = document.getElementById("webhook-btn-retry-all-failed");
+                    var batchSelect = document.getElementById("webhook-batch-size");
+                    var stopBtn = document.getElementById("webhook-batch-stop-btn");
+                    var reloadBtn = document.getElementById("webhook-batch-reload-btn");
+
+                    if (retrySelectedBtn) retrySelectedBtn.disabled = running || getCheckedCheckboxes().length === 0;
+                    if (retryAllBtn) retryAllBtn.disabled = running || ' . ($failedCount === 0 ? 'true' : 'false') . ';
+                    if (batchSelect) batchSelect.disabled = running;
+                    if (stopBtn) stopBtn.style.display = running ? "inline-block" : "none";
+                    if (reloadBtn) reloadBtn.style.display = running ? "none" : "inline-block";
+                }
+
+                function sleep(ms) {
+                    return new Promise(function(resolve) {
+                        setTimeout(resolve, ms);
+                    });
+                }
+
+                function updateProgressPanel(type, title, percent, statsText) {
+                    var panel = document.getElementById("webhook-batch-progress");
+                    var titleEl = document.getElementById("webhook-batch-progress-title");
+                    var bar = document.getElementById("webhook-batch-progress-bar");
+                    var statsEl = document.getElementById("webhook-batch-progress-stats");
+                    if (!panel || !titleEl || !bar || !statsEl) return;
+
+                    panel.style.display = "block";
+                    panel.className = "alert alert-" + type;
+                    titleEl.textContent = title;
+                    bar.style.width = Math.max(0, Math.min(100, percent)) + "%";
+                    bar.classList.toggle("active", type === "info");
+                    statsEl.textContent = statsText;
+                }
+
+                async function postBatchRequest(params) {
+                    var body = new URLSearchParams();
+                    Object.keys(params).forEach(function(key) {
+                        var value = params[key];
+                        if (Array.isArray(value)) {
+                            value.forEach(function(item) {
+                                body.append(key + "[]", String(item));
+                            });
+                        } else {
+                            body.append(key, String(value));
+                        }
+                    });
+
+                    var response = await fetch(ajaxUrl, {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {
+                            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"
+                        },
+                        body: body.toString()
+                    });
+
+                    if (!response.ok) {
+                        throw new Error("Respuesta HTTP " + response.status + " al procesar el lote.");
+                    }
+
+                    var data = await response.json();
+                    if (!data || !data.success) {
+                        throw new Error((data && data.error) ? data.error : "Error inesperado al procesar el lote.");
+                    }
+
+                    return data;
+                }
+
+                async function runBatchedRetries(ids, allowSent, batchSize, modeLabel) {
+                    if (!ids.length) {
+                        updateProgressPanel("warning", "No hay eventos para procesar.", 0, "");
+                        return;
+                    }
+
+                    var chunks = [];
+                    for (var i = 0; i < ids.length; i += batchSize) {
+                        chunks.push(ids.slice(i, i + batchSize));
+                    }
+
+                    stopRequested = false;
+                    setControlsRunning(true);
+
+                    var totals = {
+                        processed: 0,
+                        sent: 0,
+                        retried: 0,
+                        failed: 0,
+                        skipped: 0
+                    };
+                    var stoppedByMemory = false;
+
+                    try {
+                        for (var idx = 0; idx < chunks.length; idx++) {
+                            if (stopRequested) {
+                                break;
+                            }
+
+                            var batchIds = chunks[idx];
+                            var pctBefore = Math.round((idx / chunks.length) * 100);
+                            updateProgressPanel(
+                                "info",
+                                modeLabel + " — Ejecutando lote " + (idx + 1) + " de " + chunks.length + " (" + batchIds.length + " eventos)...",
+                                pctBefore,
+                                "Procesados: " + totals.processed + " | Enviados: " + totals.sent + " | Reprogramados: " + totals.retried + " | Fallidos: " + totals.failed + " | Omitidos: " + totals.skipped
+                            );
+
+                            var res = await postBatchRequest({
+                                webhook_action: "process_batch",
+                                webhook_batch_size: batchSize,
+                                webhook_allow_sent: allowSent ? "1" : "0",
+                                webhook_event_ids: batchIds
+                            });
+
+                            var st = res.stats || {};
+                            totals.processed += Number(st.processed || 0);
+                            totals.sent += Number(st.sent || 0);
+                            totals.retried += Number(st.retried || 0);
+                            totals.failed += Number(st.failed || 0);
+                            totals.skipped += Number(st.skipped || 0);
+
+                            var pctAfter = Math.round(((idx + 1) / chunks.length) * 100);
+                            updateProgressPanel(
+                                "info",
+                                modeLabel + " — Lote " + (idx + 1) + " de " + chunks.length + " completado",
+                                pctAfter,
+                                "Procesados: " + totals.processed + " | Enviados: " + totals.sent + " | Reprogramados: " + totals.retried + " | Fallidos: " + totals.failed + " | Omitidos: " + totals.skipped
+                            );
+
+                            if (st.stopped_memory) {
+                                stoppedByMemory = true;
+                                break;
+                            }
+
+                            if (idx < chunks.length - 1 && !stopRequested) {
+                                await sleep(batchPauseMs);
+                            }
+                        }
+
+                        var finalType = (stoppedByMemory || stopRequested) ? "warning" : "success";
+                        var finalTitle = stoppedByMemory
+                            ? "Proceso detenido preventivamente por memoria cercana al límite."
+                            : (stopRequested ? "Proceso detenido por el administrador." : "Proceso por lotes completado.");
+
+                        updateProgressPanel(
+                            finalType,
+                            finalTitle,
+                            stopRequested ? Math.round(((totals.processed + totals.skipped) / ids.length) * 100) : 100,
+                            "Total eventos: " + ids.length + " | Procesados: " + totals.processed + " | Enviados: " + totals.sent + " | Reprogramados: " + totals.retried + " | Fallidos: " + totals.failed + " | Omitidos: " + totals.skipped
+                        );
+                    } catch (err) {
+                        updateProgressPanel(
+                            "danger",
+                            "Error durante el procesamiento por lotes: " + (err && err.message ? err.message : String(err)),
+                            0,
+                            "Procesados antes del error: " + totals.processed + " | Enviados: " + totals.sent + " | Fallidos: " + totals.failed
+                        );
+                    } finally {
+                        setControlsRunning(false);
+                    }
+                }
+
+                document.addEventListener("change", function(e) {
+                    if (e.target && e.target.id === "webhook-select-all") {
+                        var isChecked = e.target.checked;
+                        getSelectableCheckboxes().forEach(function(cb) {
+                            cb.checked = isChecked;
+                        });
+                        updateSelectionUi();
+                    } else if (e.target && e.target.classList && e.target.classList.contains("js-webhook-event-checkbox")) {
+                        updateSelectionUi();
+                    }
                 });
+
+                document.addEventListener("click", function(e) {
+                    var toggleBtn = e.target.closest(".js-webhook-toggle-payload");
+                    if (toggleBtn) {
+                        var targetId = toggleBtn.getAttribute("data-target");
+                        var row = document.getElementById(targetId);
+                        if (row) {
+                            row.style.display = row.style.display === "none" ? "table-row" : "none";
+                        }
+                        return;
+                    }
+
+                    if (e.target.closest("#webhook-batch-stop-btn")) {
+                        stopRequested = true;
+                        return;
+                    }
+
+                    if (e.target.closest("#webhook-batch-reload-btn")) {
+                        window.location.reload();
+                        return;
+                    }
+
+                    var retrySelectedBtn = e.target.closest("#webhook-btn-retry-selected");
+                    if (retrySelectedBtn) {
+                        var checked = getCheckedCheckboxes();
+                        if (!checked.length) {
+                            e.preventDefault();
+                            return;
+                        }
+
+                        var sentCount = checked.filter(function(cb) {
+                            return cb.getAttribute("data-status") === statusSent;
+                        }).length;
+                        var allowSent = sentCount > 0;
+                        var batchSizeEl = document.getElementById("webhook-batch-size");
+                        var batchSize = batchSizeEl ? (parseInt(batchSizeEl.value, 10) || 10) : 10;
+
+                        var confirmMsg = allowSent
+                            ? "Has seleccionado " + checked.length + " evento(s), de los cuales " + sentCount + " ya están ENVIADOS. Reenviar eventos ya enviados puede generar duplicados si el sistema receptor no valida event_id. ¿Deseas reenviarlos en lotes de " + batchSize + "?"
+                            : "¿Reintentar los " + checked.length + " evento(s) seleccionados en lotes de " + batchSize + " (con pausa entre lotes)?";
+
+                        if (!window.confirm(confirmMsg)) {
+                            e.preventDefault();
+                            return;
+                        }
+
+                        var allowSentInput = document.getElementById("webhook-bulk-allow-sent");
+                        if (allowSentInput) allowSentInput.value = allowSent ? "1" : "0";
+
+                        if (window.fetch) {
+                            e.preventDefault();
+                            var ids = checked.map(function(cb) { return parseInt(cb.value, 10); }).filter(function(n) { return n > 0; });
+                            runBatchedRetries(ids, allowSent, batchSize, "Reintento de seleccionados");
+                        }
+                        return;
+                    }
+
+                    var retryAllBtn = e.target.closest("#webhook-btn-retry-all-failed");
+                    if (retryAllBtn) {
+                        var batchSelect = document.getElementById("webhook-batch-size");
+                        var size = batchSelect ? (parseInt(batchSelect.value, 10) || 10) : 10;
+
+                        if (!window.confirm("¿Deseas seleccionar todos los eventos fallidos y reintentarlos en lotes de " + size + " (con pausa entre lotes para no saturar al receptor)?")) {
+                            e.preventDefault();
+                            return;
+                        }
+
+                        var allowInput = document.getElementById("webhook-bulk-allow-sent");
+                        if (allowInput) allowInput.value = "0";
+
+                        if (!window.fetch) {
+                            return;
+                        }
+
+                        e.preventDefault();
+                        setControlsRunning(true);
+                        updateProgressPanel("info", "Consultando eventos fallidos...", 0, "");
+                        postBatchRequest({ webhook_action: "list_failed" })
+                            .then(function(data) {
+                                var ids = Array.isArray(data.ids) ? data.ids : [];
+                                if (!ids.length) {
+                                    setControlsRunning(false);
+                                    updateProgressPanel("warning", "No hay eventos fallidos para reintentar.", 0, "");
+                                    return;
+                                }
+                                runBatchedRetries(ids, false, size, "Reintento de todos los fallidos");
+                            })
+                            .catch(function(err) {
+                                setControlsRunning(false);
+                                updateProgressPanel(
+                                    "danger",
+                                    "No se pudo obtener la lista de fallidos: " + (err && err.message ? err.message : String(err)),
+                                    0,
+                                    ""
+                                );
+                            });
+                    }
+                });
+
+                document.addEventListener("submit", function(e) {
+                    var sentForm = e.target.closest(".js-webhook-confirm-sent-form");
+                    if (!sentForm) return;
+                    var msg = sentForm.getAttribute("data-confirm-message") || "¿Deseas reenviar este evento ya enviado?";
+                    if (!window.confirm(msg)) {
+                        e.preventDefault();
+                    }
+                });
+
+                updateSelectionUi();
             })();
         </script>';
     }
@@ -825,7 +1388,7 @@ class WebhookPrestashop extends Module
     private function renderEventsRows(array $items, string $baseAdminUrl, string $statusFilter, int $page): string
     {
         if (empty($items)) {
-            return '<tr><td colspan="10" class="text-center" style="padding: 20px; color: #7a878e;">'
+            return '<tr><td colspan="11" class="text-center" style="padding: 20px; color: #7a878e;">'
                 . $this->l('No hay eventos registrados en los últimos 7 días para este filtro.')
                 . '</td></tr>';
         }
@@ -854,11 +1417,36 @@ class WebhookPrestashop extends Module
                 $timingText = $this->l('Reintento: ') . (string) $row['next_retry_at'];
             }
 
+            $isSelectable = in_array(
+                $status,
+                [
+                    WebhookEventRepository::STATUS_PENDING,
+                    WebhookEventRepository::STATUS_FAILED,
+                    WebhookEventRepository::STATUS_SENT,
+                ],
+                true
+            );
+            $checkboxAttr = $isSelectable
+                ? 'form="webhook-bulk-retry-form" data-status="' . $this->escapeHtml($status) . '"'
+                : 'disabled="disabled" title="' . $this->l('Evento en proceso; no se puede reintentar en este momento.') . '"';
+            $checkboxHtml = '<input type="checkbox" class="js-webhook-event-checkbox" name="webhook_event_ids[]" value="' . $id . '" ' . $checkboxAttr . '>';
+
             $retryBtn = '';
             if (in_array($status, [WebhookEventRepository::STATUS_PENDING, WebhookEventRepository::STATUS_FAILED], true)) {
                 $retryBtn = '<form method="post" action="' . $this->escapeHtml($actionUrl) . '" style="display: inline-block; margin-right: 4px;">'
-                    . '<button type="submit" name="submitWebhookPrestashopRetryEvent" value="' . $id . '" class="btn btn-warning btn-xs" title="' . $this->l('Reintentar envío ahora') . '">'
+                    . '<input type="hidden" name="webhook_allow_sent" value="0">'
+                    . '<button type="submit" name="submitWebhookPrestashopRetryEvent" value="' . $id . '" class="btn btn-warning btn-xs" title="' . $this->l('Reintentar envío ahora (1 intento adicional con el mismo JSON y event_id)') . '">'
                     . '<i class="icon-refresh"></i> ' . $this->l('Reintentar')
+                    . '</button></form>';
+            } elseif ($status === WebhookEventRepository::STATUS_SENT) {
+                $confirmSent = sprintf(
+                    $this->l('ATENCIÓN: El evento #%d ya fue ENVIADO. Reenviarlo mandará el mismo JSON y event_id, y podría generar duplicados si el receptor no valida idempotencia. ¿Deseas reenviarlo?'),
+                    $id
+                );
+                $retryBtn = '<form method="post" action="' . $this->escapeHtml($actionUrl) . '" class="js-webhook-confirm-sent-form" data-confirm-message="' . $this->escapeHtml($confirmSent) . '" style="display: inline-block; margin-right: 4px;">'
+                    . '<input type="hidden" name="webhook_allow_sent" value="1">'
+                    . '<button type="submit" name="submitWebhookPrestashopRetryEvent" value="' . $id . '" class="btn btn-default btn-xs" style="border-color: #d9534f; color: #d9534f;" title="' . $this->l('Reenviar evento ya enviado (requiere confirmación)') . '">'
+                    . '<i class="icon-warning"></i> ' . $this->l('Reenviar')
                     . '</button></form>';
             }
 
@@ -867,6 +1455,7 @@ class WebhookPrestashop extends Module
                 . '</button>';
 
             $html .= '<tr>'
+                . '<td style="text-align: center;">' . $checkboxHtml . '</td>'
                 . '<td><strong>#' . $id . '</strong></td>'
                 . '<td><code>' . $this->escapeHtml($eventName) . '</code><br><small style="color: #7a878e;">' . $this->escapeHtml($eventId) . '</small></td>'
                 . '<td>' . $this->escapeHtml($entityId) . '</td>'
@@ -879,7 +1468,7 @@ class WebhookPrestashop extends Module
                 . '<td style="text-align: right; white-space: nowrap;">' . $retryBtn . $payloadToggle . '</td>'
                 . '</tr>'
                 . '<tr id="webhook-payload-' . $id . '" style="display: none; background-color: #f9fafb;">'
-                . '<td colspan="10"><pre style="margin: 0; max-height: 280px; overflow: auto; font-size: 12px;">'
+                . '<td colspan="11"><pre style="margin: 0; max-height: 280px; overflow: auto; font-size: 12px;">'
                 . $this->escapeHtml($this->formatJsonPretty((string) $row['payload']))
                 . '</pre></td>'
                 . '</tr>';
