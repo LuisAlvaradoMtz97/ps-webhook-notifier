@@ -1,4 +1,5 @@
 <?php
+
 /**
  * 2026 Webhook PrestaShop
  *
@@ -31,6 +32,8 @@ spl_autoload_register(static function (string $class): void {
         }
     }
 });
+
+use PrestaShopLogger;
 
 use WebhookPrestashop\Config\ModuleConfig;
 use WebhookPrestashop\Database\SchemaInstaller;
@@ -75,6 +78,7 @@ class WebhookPrestashop extends Module
             && $this->registerHook('actionCustomerAccountAdd')
             && $this->registerHook('actionObjectCustomerMessageAddAfter')
             && $this->registerHook('actionOrderReturn')
+            && $this->registerHook('actionObjectOrderCarrierUpdateAfter') //Falta por interoducir el evento
             && ModuleConfig::installDefaults()
             && SchemaInstaller::install();
     }
@@ -123,6 +127,10 @@ class WebhookPrestashop extends Module
         if (Tools::isSubmit('submitWebhookPrestashopTestOrderReturn')) {
             $output .= $this->processTestWebhook(TipoPruebas::DEVOLUCION_PEDIDO);
         }
+        if (Tools::isSubmit('submitWebhookPrestashopTestOrderUpdateShiping')) {
+            $output .= $this->processTestWebhook(TipoPruebas::PEDIDO_CAMBIO_NUMERO_ENVIO);
+        }
+
 
         // Petición AJAX del Backoffice para procesar reintentos por lotes sin saturar al receptor
         if ((string) Tools::getValue('webhook_ajax_retry', '') === '1') {
@@ -168,6 +176,25 @@ class WebhookPrestashop extends Module
         $handler = new OrderEventHandler();
         $handler->handleOrderCreated($params);
     }
+
+    /**
+     * Hook disparado para cuando cambia el número de guia de un pedido         ---         PENDIENTE ESTA ACCION
+     */
+
+    public function hookActionObjectOrderCarrierUpdateAfter(array $params): void
+    {
+
+        try {
+
+            $handler = new OrderEventHandler();
+            $handler->handelOrderUpdateShiping($params);
+        } catch (\Throwable $e) {
+            PrestaShopLogger::addLog('Error Webhook ' . ' - ' . $e->getMessage(), 3,
+             null, 'Order',$params['object']->id_order, true);
+
+        }
+    }
+
 
     // Hook para notificacion de mensajes enviados por parte del usuario
     public function hookActionObjectCustomerMessageAddAfter(array $params): void
@@ -217,6 +244,7 @@ class WebhookPrestashop extends Module
         $notifyCustomerMessage  = (bool) Tools::getValue(ModuleConfig::KEY_NOTIFY_CUSTOMER_MESSAGE);
         $notifyCancellations = (bool) Tools::getValue(ModuleConfig::KEY_NOTIFY_CANCELLATIONS);
         $notifyReturns = (bool) Tools::getValue(ModuleConfig::KEY_NOTIFY_RETURNS);
+        $notifyOrderShiping = (bool) Tools::getValue(ModuleConfig::KEY_NOTIFY_ORDER_SHIPING);
         $logRequests = (bool) Tools::getValue(ModuleConfig::KEY_LOG_REQUESTS);
 
         if ($enabled && (empty($url) || !filter_var($url, FILTER_VALIDATE_URL))) {
@@ -239,6 +267,7 @@ class WebhookPrestashop extends Module
         Configuration::updateValue(ModuleConfig::KEY_NOTIFY_CUSTOMER_MESSAGE, $notifyCustomerMessage ? '1' : '0');
         Configuration::updateValue(ModuleConfig::KEY_NOTIFY_CANCELLATIONS, $notifyCancellations ? '1' : '0');
         Configuration::updateValue(ModuleConfig::KEY_NOTIFY_RETURNS, $notifyReturns ? '1' : '0');
+        COnfiguration::updateValue(ModuleConfig::KEY_NOTIFY_ORDER_SHIPING, $notifyOrderShiping ? '1' : '0');
 
         return $this->displayConfirmation($this->l('Configuración guardada correctamente.'));
     }
@@ -297,6 +326,7 @@ class WebhookPrestashop extends Module
             ModuleConfig::KEY_NOTIFY_CUSTOMER_MESSAGE => Configuration::get(ModuleConfig::KEY_NOTIFY_CUSTOMER_MESSAGE),
             ModuleConfig::KEY_NOTIFY_CANCELLATIONS => Configuration::get(ModuleConfig::KEY_NOTIFY_CANCELLATIONS),
             ModuleConfig::KEY_NOTIFY_RETURNS => Configuration::get(ModuleConfig::KEY_NOTIFY_RETURNS),
+            ModuleConfig::KEY_NOTIFY_ORDER_SHIPING => Configuration::get(ModuleConfig::KEY_NOTIFY_ORDER_SHIPING),
 
             ModuleConfig::KEY_LOG_REQUESTS => Configuration::get(ModuleConfig::KEY_LOG_REQUESTS),
         ];
@@ -429,6 +459,17 @@ class WebhookPrestashop extends Module
                     ],
                     [
                         'type' => 'switch',
+                        'label' => $this->l('Notificar actualizacion de número de guía'),
+                        'name' => ModuleConfig::KEY_NOTIFY_ORDER_SHIPING,
+                        'is_bool' => true,
+                        'desc' => $this->l('Si se activa, enviará una notificación (order.update_shiping) cuando se actualice el dato del numero de envio de una orden es epecifico.'),
+                        'values' => [
+                            ['id' => 'return_on', 'value' => 1, 'label' => $this->l('Sí')],
+                            ['id' => 'return_off', 'value' => 0, 'label' => $this->l('No')],
+                        ],
+                    ],
+                    [
+                        'type' => 'switch',
                         'label' => $this->l('Registrar logs en PrestaShop'),
                         'name' => ModuleConfig::KEY_LOG_REQUESTS,
                         'is_bool' => true,
@@ -496,6 +537,11 @@ class WebhookPrestashop extends Module
                 <li>
                     <button type="submit" name="submitWebhookPrestashopTestOrderReturn" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
                         <i class="icon-reply" style="margin-right: 8px; color: #e08f95;"></i> ' . $this->l('Notificar Devolución Pedido') . ' <small class="text-muted" style="color: #999;">(order_return.created)</small>
+                    </button>
+                </li>
+                 <li>
+                    <button type="submit" name="submitWebhookPrestashopTestOrderUpdateShiping" class="btn btn-link btn-block" style="text-align: left; width: 100%; color: #363a41; text-decoration: none; padding: 8px 16px; border: none; background: transparent; cursor: pointer;">
+                        <i class="icon-truck" style="margin-right: 8px; color: #e08f95;"></i> ' . $this->l('Notificar Cambio Número Guía') . ' <small class="text-muted" style="color: #999;">(order.update_shiping)</small>
                     </button>
                 </li>
             </ul>

@@ -30,6 +30,7 @@ enum TipoPruebas: string
     case DEVOLUCION_PEDIDO = 'devolucion_pedido';
     case CLIENTE_NUEVO = 'cliente_nuevo';
     case MENSAJE_CLIENTE = 'mensaje_cliente';
+    case PEDIDO_CAMBIO_NUMERO_ENVIO = 'pedido_cambio_numero_envio';
 
     public function label(): string
     {
@@ -40,6 +41,7 @@ enum TipoPruebas: string
             self::DEVOLUCION_PEDIDO => 'Devolución de Pedido (order_return.created)',
             self::CLIENTE_NUEVO => 'Nuevo Cliente (customer.created)',
             self::MENSAJE_CLIENTE => 'Mensaje de Cliente (customerMessage.created)',
+            self::PEDIDO_CAMBIO_NUMERO_ENVIO => 'Número de guia modificado (order.update_shiping)'
         };
     }
 }
