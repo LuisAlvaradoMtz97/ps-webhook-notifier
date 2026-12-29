@@ -24,10 +24,12 @@ if (!defined('_PS_VERSION_')) {
 
 use WebhookPrestashop\Config\ModuleConfig;
 use WebhookPrestashop\DTO\OrderPayload;
+use WebhookPrestashop\DTO\OrderShipingPayload;
 use WebhookPrestashop\HttpClient\WebhookSender;
 use WebhookPrestashop\Logger\WebhookLogger;
 use Configuration;
 use Order;
+use OrderCarrier;
 use Throwable;
 
 class OrderEventHandler
@@ -60,6 +62,30 @@ class OrderEventHandler
             $this->sender->send($payload, (int) $order->id);
         } catch (Throwable $e) {
             WebhookLogger::error('Excepción no controlada en handleOrderCreated: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Procesa cuando un pedido se le es modificado el número de guía de un pedido en especifico
+     */
+    public function handelOrderUpdateShiping(array $params): void
+    {
+        if(!ModuleConfig::isEnabled() || !ModuleConfig::shouldNotifyOrderShiping()) {
+            return;
+        }
+
+        try {
+            $orderCarrier = $params['object'] ?? null;
+            if(!$orderCarrier instanceof OrderCarrier ) {
+                WebhookLogger::warning('Se recibió un evento de edicion de número de guia sin instancia valida de orderCarrier.');
+
+                return;
+            }
+
+            $payload = OrderShipingPayload::fromOrder($orderCarrier, 'order.update_shiping');
+            $this->sender->send($payload, (int) $orderCarrier->id_order);
+        } catch (Throwable $e){
+            WebhookLogger::error('Excepción no controlada en handelOrderUpdateShiping: '. $e->getMessage());
         }
     }
 
