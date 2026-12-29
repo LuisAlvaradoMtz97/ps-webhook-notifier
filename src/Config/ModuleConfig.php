@@ -40,6 +40,7 @@ class ModuleConfig
     public const KEY_NOTIFY_CANCELLATIONS = 'WEBHOOKPRESTASHOP_NOTIFY_CANCELLATIONS';
     public const KEY_NOTIFY_RETURNS = 'WEBHOOKPRESTASHOP_NOTIFY_RETURNS';
     public const KEY_CRON_TOKEN = 'WEBHOOKPRESTASHOP_CRON_TOKEN';
+    public const KEY_NOTIFY_ORDER_SHIPING = 'WEBHOOKPRESTASHOP_NOTIFY_ORDER_SHIPING';
 
     public const DEFAULT_TIMEOUT = 5;
     public const DEFAULT_VERIFY_SSL = true;
@@ -53,6 +54,7 @@ class ModuleConfig
     public const DEFAULT_NOTIFY_RETURNS = true;
     public const DEFAULT_MAX_ATTEMPTS = 5;
     public const DEFAULT_RETENTION_DAYS = 7;
+    public const DEFAULT_NOTIFY_ORDER_SHIPING = true ;
 
     /**
      * Instala los valores por defecto en la configuración de PrestaShop.
@@ -71,6 +73,7 @@ class ModuleConfig
             && Configuration::updateValue(self::KEY_NOTIFY_CUSTOMER_MESSAGE, '1')
             && Configuration::updateValue(self::KEY_NOTIFY_CANCELLATIONS, '1')
             && Configuration::updateValue(self::KEY_NOTIFY_RETURNS, '1')
+            && Configuration::upadteValue(self::KEY_NOTIFY_ORDER_SHIPING, '1')
             && Configuration::updateValue(self::KEY_CRON_TOKEN, self::generateRandomToken(24));
     }
 
@@ -93,6 +96,7 @@ class ModuleConfig
             self::KEY_NOTIFY_CANCELLATIONS,
             self::KEY_NOTIFY_RETURNS,
             self::KEY_CRON_TOKEN,
+            self::KEY_NOTIFY_ORDER_SHIPING
         ];
 
         $res = true;
@@ -164,6 +168,12 @@ class ModuleConfig
     public static function shouldNotifyCustomerMessage(): bool
     {
         return (bool) Configuration::get(self::KEY_NOTIFY_CUSTOMER_MESSAGE);
+    }
+
+    // Retorna el valor de las notificacion de cambio de numero de guia
+    public static function shouldNotifyOrderShiping(): bool
+    {
+        return (bool) Configuration::get(self::KEY_NOTIFY_ORDER_SHIPING);
     }
 
     public static function shouldNotifyCancellations(): bool

@@ -1,4 +1,5 @@
 <?php
+
 /**
  * 2026 Webhook PrestaShop
  *
@@ -35,6 +36,7 @@ use WebhookPrestashop\Service\WebhookQueueProcessor;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\RequestOptions;
 use Throwable;
+use WebhookPrestashop\DTO\OrderShipingPayload;
 
 class WebhookSender
 {
@@ -133,6 +135,7 @@ class WebhookSender
             TipoPruebas::DEVOLUCION_PEDIDO => OrderReturnPayload::createTestPayload('order_return.created'),
             TipoPruebas::CLIENTE_NUEVO => CustomerPayload::createTestPayload('customer.created'),
             TipoPruebas::MENSAJE_CLIENTE => CustomerMessagePayload::createTestPayload('customerMessage.created'),
+            TipoPruebas::PEDIDO_CAMBIO_NUMERO_ENVIO => OrderShipingPayload::createTestPayload('order.update_shiping'),
         };
 
         return $this->sendSync($payload, null);

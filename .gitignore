@@ -9,3 +9,4 @@ composer.lock
 REGLAS_VALIDADOR_PRESTASHOP.md
 EXPLICACION_ERRORES_VALIDADOR.md
 /webhookprestashop/
+.aider*
